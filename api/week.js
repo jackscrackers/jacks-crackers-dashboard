@@ -103,9 +103,34 @@ export function bakeWeek(icsText, now = new Date()) {
   return { today, days };
 }
 
+// Test-copy check (never on the live app): says whether the Bake Days address works,
+// without showing the address or any event names. Removed before this goes live.
+async function check(address) {
+  const report = { saved: Boolean(address) };
+  if (!address) return report;
+  let u = null;
+  try { u = new URL(address); } catch (e) {}
+  report.looksLikeAWebAddress = Boolean(u);
+  if (!u) return report;
+  report.googleCalendar = u.hostname === "calendar.google.com";
+  report.kind = /\/private-[^/]+\/basic\.ics$/.test(u.pathname) ? "private address" : /\/public\/basic\.ics$/.test(u.pathname) ? "public address" : u.pathname.endsWith(".ics") ? "other calendar file" : "not a calendar file";
+  try {
+    const reply = await fetch(address);
+    report.calendarAnswered = reply.status;
+    const text = await reply.text();
+    report.isCalendarFile = text.startsWith("BEGIN:VCALENDAR");
+    if (report.isCalendarFile) {
+      const week = bakeWeek(text);
+      report.bakeNightsThisWeek = week.days.reduce((t, d) => t + d.nights.length, 0);
+    }
+  } catch (e) { report.problem = e.message; }
+  return report;
+}
+
 export default async function handler(req, res) {
   res.setHeader("Cache-Control", "no-store");
   const address = (process.env.BAKE_DAYS_CALENDAR || "").trim();
+  if (req.query.check === "1" && process.env.VERCEL_ENV !== "production") return res.status(200).json(await check(address));
   if (!address) return res.status(200).json({ success: false, notSetUp: true });
   try {
     const reply = await fetch(address);

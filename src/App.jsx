@@ -92,38 +92,41 @@ function RecentBakes({workspace}){
  <small>Reference: {r.sessionId}</small></article>)}
  </section>;
 }
+function greeting(){const h=Number(new Intl.DateTimeFormat('en-US',{timeZone:'America/New_York',hour:'numeric',hourCycle:'h23'}).format(new Date()));return h<12?'Good morning, Kevin':h<17?'Good afternoon, Kevin':'Good evening, Kevin';}
 function BakeWeek(){
  const [week,setWeek]=useState(null),[state,setState]=useState('loading');
  const load=useCallback(()=>{fetch('/api/week').then(r=>r.json()).then(r=>{if(r.success){setWeek(r);setState('ok');}else setState(r.notSetUp?'notset':'error');}).catch(()=>setState('error'));},[]);
  useEffect(()=>{load();const visible=()=>{if(document.visibilityState==='visible')load();};document.addEventListener('visibilitychange',visible);return()=>document.removeEventListener('visibilitychange',visible);},[load]);
- return <section className="panel today-week"><h3>This week's bake nights</h3>
- {state==='loading'&&<p>Loading Bake Days…</p>}
- {state==='notset'&&<p className="help">The bake week isn't set up yet.</p>}
- {state==='error'&&<p className="notice">Bake Days couldn't be read right now. The rest of Today still works.</p>}
- {state==='ok'&&<ul className="week-list">{week.days.map(d=><li key={d.date} className={'week-day'+(d.isToday?' is-today':'')}><span className="week-label">{d.label}{d.isToday&&<small> · today</small>}</span><span className="week-nights">{d.nights.length?d.nights.map((n,i)=><span key={i}><strong>{n.flavor||'Flavor not set yet'}</strong>{n.start&&<small> {n.start}{n.end?'–'+n.end:''}</small>}</span>):<span className="week-none">No bake night</span>}</span></li>)}</ul>}
+ const rows=state==='ok'?week.days.flatMap(d=>d.nights.map((n,i)=>({...n,key:d.date+':'+i,day:d.label.split(',')[0],isToday:d.isToday}))):[];
+ return <section className="t-card"><div className="t-head"><h3>Baking this week</h3><small>from your Bake Days calendar</small></div>
+ {state==='loading'&&<p className="t-muted">Loading Bake Days…</p>}
+ {state==='notset'&&<p className="t-muted">The bake week isn't set up yet.</p>}
+ {state==='error'&&<p className="t-muted">Bake Days couldn't be read right now. The rest of Today still works.</p>}
+ {state==='ok'&&!rows.length&&<p className="t-muted">No bake nights on Bake Days this week.</p>}
+ {rows.map(r=><div className={'t-row'+(r.isToday?' t-today':'')} key={r.key}><strong className="t-day">{r.isToday?'Tonight':r.day}</strong><span className="t-main">{r.flavor||'Flavor not set yet'}</span><span className="t-side">{r.start?r.start+(r.end?'–'+r.end:''):''}</span></div>)}
  </section>;
 }
 function TodayView({workspace,onKitchen,onView}){
  const [orders,setOrders]=useState(null),[orderError,setOrderError]=useState(''),[local]=useState(readReceipts);
  useEffect(()=>{fetch('/api/proxy',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'getOrders'})}).then(r=>{if(!r.ok)throw Error();return r.json();}).then(r=>{if(!r.success||!Array.isArray(r.orders))throw Error();setOrders(r.orders);}).catch(()=>setOrderError('Orders could not be loaded right now.'));},[]);
- const data=workspace.data;
- const rows=data?data.plan.filter(r=>shown(data,r.flavor)):[];
- const needed=rows.filter(r=>typeof r.needed==='number'&&r.needed>0);
- const planned=rows.filter(r=>typeof r.plannedBatches==='number'&&r.plannedBatches>0);
- const last=mergeReceipts(data?.recent||[],local)[0];
- const lastStatus=s=>s==='POSTED'?'Reached SOS':s==='ATTENTION'?'Needs attention':s==='LEGACY'?'Earlier bake':'Saved, waiting for SOS';
+ const last=mergeReceipts(workspace.data?.recent||[],local)[0];
+ const lastBags=last?last.flavors.reduce((t,f)=>t+Object.values(f.bags||{}).reduce((a,b)=>a+(typeof b==='number'?b:0),0),0):0;
+ const lastNames=last?last.flavors.map(f=>f.flavor).join(' and '):'';
+ const lastStatus=s=>s==='POSTED'?'Reached SOS':s==='ATTENTION'?'Needs attention':s==='LEGACY'?'Earlier bake':'Waiting for SOS';
  return <div className="today">
+ <h2 className="t-hello">{greeting()}</h2>
  <BakeWeek/>
- <section className="panel"><h3>Still to bake</h3>{!data?<p>{workspace.loading?'Loading…':'Figures could not be loaded right now.'}</p>:needed.length?<ul className="today-list">{needed.map(r=><li key={r.flavor}><strong>{r.flavor}</strong><span>{displayNumber(r.needed)} still to bake{typeof r.batchesNeeded==='number'&&r.batchesNeeded>0?' · about '+displayNumber(r.batchesNeeded)+(r.batchesNeeded===1?' batch':' batches'):''}</span></li>)}</ul>:<p>Nothing more is needed right now.</p>}<button className="sec-btn" onClick={()=>onView('plan')}>See What needs baking</button></section>
- {planned.length>0&&<section className="panel"><h3>Planned batches</h3><ul className="today-list">{planned.map(r=><li key={r.flavor}><strong>{r.flavor}</strong><span>{displayNumber(r.plannedBatches)} {r.plannedBatches===1?'batch':'batches'} planned</span></li>)}</ul></section>}
- <section className="panel"><h3>Log a bake</h3>{last?<p>Last bake: {when(last.timestamp)} · {lastStatus(last.status)}</p>:<p>No saved bakes to show yet.</p>}<button className="sub-btn" onClick={onKitchen}>Record a completed bake</button></section>
- <section className="panel"><h3>Recent orders</h3>{orderError&&<p className="notice">{orderError}</p>}{!orders&&!orderError&&<p>Loading orders…</p>}{orders?.length===0&&<p>No orders supplied by this view.</p>}{orders?.slice(0,5).map((o,i)=><div className="order-row" key={`${o.id}:${i}`}><span>{o.id}</span><strong>{o.customer}</strong><span>{o.status}</span></div>)}<button className="sec-btn" onClick={()=>onView('orders')}>See all recent orders</button></section>
+ <div className="t-pair">
+ <section className="t-card"><div className="t-head"><h3>Recent orders</h3></div>{orderError&&<p className="t-muted">{orderError}</p>}{!orders&&!orderError&&<p className="t-muted">Loading orders…</p>}{orders?.length===0&&<p className="t-muted">No orders to show.</p>}{orders?.slice(0,3).map((o,i)=><div className="t-row" key={`${o.id}:${i}`}><span className="t-main">{o.customer}</span><span className="t-side">{o.status}</span></div>)}<button className="t-link" onClick={()=>onView('orders')}>All orders ›</button></section>
+ <section className="t-card"><div className="t-head"><h3>To reply to</h3></div><p className="t-muted">Shop emails waiting on your answer will show here once email reading is added.</p></section>
+ </div>
+ <section className="t-card"><div className="t-head"><h3>Log a bake</h3></div><p className="t-muted">Opens Kitchen, the same Bake Reporter you use now.</p><div className="t-bake"><button className="t-gold" onClick={onKitchen}>Record a completed bake</button>{last&&<div className="t-last"><span>Last bake: {lastNames}{lastBags>0?', '+displayNumber(lastBags)+' bags':''}</span><span className={'t-pill'+(last.status==='POSTED'?' t-ok':'')}>{lastStatus(last.status)}</span></div>}</div></section>
  </div>;
 }
 function Dashboard({workspace,onKitchen}){
  const [view,setView]=useState('today'),[orders,setOrders]=useState(null),[orderError,setOrderError]=useState('');
  useEffect(()=>{if(view!=='orders'||orders)return;fetch('/api/proxy',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'getOrders'})}).then(r=>{if(!r.ok)throw Error();return r.json();}).then(r=>{if(!r.success||!Array.isArray(r.orders))throw Error();setOrders(r.orders);}).catch(()=>setOrderError('Orders could not be loaded. No example orders are displayed.'));},[view,orders]);
- return <div className="content"><div className="form-hdr"><h2>Your bake overview</h2><p>See what is needed, then record what you actually made.</p></div><nav className="nav" aria-label="Dashboard views">{[['today','Today'],['plan','What needs baking'],['inventory','Inventory'],['orders','Recent orders'],['bakes','Recent bakes'],['products','Products shown']].map(([key,label])=><button key={key} className={'nav-btn '+(view===key?'active':'')} aria-current={view===key?'page':undefined} onClick={()=>setView(key)}>{label}</button>)}</nav>
+ return <div className={'content'+(view==='today'?' today-mode':'')}><div className="form-hdr"><h2>Your bake overview</h2><p>See what is needed, then record what you actually made.</p></div><nav className="nav" aria-label="Dashboard views">{[['today','Today'],['plan','What needs baking'],['inventory','Inventory'],['orders','Recent orders'],['bakes','Recent bakes'],['products','Products shown']].map(([key,label])=><button key={key} className={'nav-btn '+(view===key?'active':'')} aria-current={view===key?'page':undefined} onClick={()=>setView(key)}>{label}</button>)}</nav>
  {view==='today'&&<TodayView workspace={workspace} onKitchen={onKitchen} onView={setView}/>}
  {view==='plan'&&<div className="dashboard-grid"><section><PlanView workspace={workspace} onKitchen={onKitchen}/></section><RecentBakes workspace={workspace}/></div>}
  {view==='inventory'&&<PlanView workspace={workspace} inventoryOnly/>}
@@ -365,16 +368,30 @@ body .content p,body .content label{font-size:16px!important}
 body .content button{min-height:44px}
 body .content button:not(.q-btn):not(.f-chip){font-size:15px!important}
 body .ab-lbl{font-size:14px}body .chip-lbl{color:var(--tx)}
-.today{display:grid;gap:14px}
-.today h3{margin-bottom:8px}
-.week-list{list-style:none;display:grid;gap:6px}
-.week-day{display:flex;justify-content:space-between;align-items:flex-start;gap:10px;padding:10px 12px;border-radius:10px;background:var(--surf2)}
-.week-day.is-today{background:rgba(232,190,53,0.22);border-left:5px solid #e8be35}
-.week-label{font-weight:700;min-width:96px}
-.week-nights{display:flex;flex-direction:column;align-items:flex-end;text-align:right;gap:2px}
-.week-none{color:var(--mu)}
-.today-list{list-style:none;display:grid;gap:6px;margin-bottom:12px}
-.today-list li{display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap}
+.today-mode{background:#285f39;min-height:100svh}
+.today-mode .form-hdr{display:none}
+.today-mode .nav-btn{background:transparent;color:#fff;border:1px solid rgba(255,255,255,0.55)}
+.today-mode .nav-btn.active{background:#e8be35;color:#262626;border-color:#e8be35}
+.today{display:grid;gap:12px}
+.today .t-hello{color:#fff;font-size:28px;margin:2px 0 2px}
+.t-card{background:#faf9f6;color:#262626;border-radius:12px;padding:14px 16px}
+.t-head{display:flex;justify-content:space-between;align-items:baseline;gap:8px;margin-bottom:8px}
+.t-head h3{font-size:22px;color:#262626}
+.t-head small{font-size:12px;color:#6b6b65}
+.t-row{display:flex;align-items:baseline;gap:12px;padding:9px 0;border-bottom:1px solid rgba(0,0,0,0.08);font-size:15px}
+.t-row:last-of-type{border-bottom:0}
+.t-day{min-width:64px}
+.t-main{flex:1;font-weight:600}
+.t-side{color:#6b6b65;font-size:13px;text-align:right}
+.t-today{background:rgba(232,190,53,0.18);margin:0 -8px;padding:9px 8px;border-radius:8px}
+.t-muted{color:#6b6b65;font-size:14px;line-height:1.5}
+.t-pair{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:12px}
+.t-link{background:none;border:0;color:#bf972b;font-weight:700;font-size:14px;padding:8px 0 0;cursor:pointer;min-height:0!important}
+.t-bake{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:12px;margin-top:10px}
+.t-gold{background:#e8be35;color:#262626;border:0;border-radius:999px;padding:12px 20px;font-weight:800;font-size:15px;cursor:pointer}
+.t-last{display:flex;flex-direction:column;align-items:flex-end;gap:4px;font-size:14px;font-weight:600}
+.t-pill{border-radius:999px;padding:3px 10px;font-size:12px;font-weight:700;background:#f4f3ef;color:#6b6b65}
+.t-pill.t-ok{background:#EAF3DE;color:#3B6D11}
 
 `;
 
