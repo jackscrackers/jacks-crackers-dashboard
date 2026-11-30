@@ -85,9 +85,6 @@ ${message ? `<p class="msg">${message}</p>` : `<p>Type your 6-digit passcode onc
 }
 
 export default async function middleware(request) {
-  // Test copies only: the Bake Days check needs no passcode and shows no names. Removed before going live.
-  { const u = new URL(request.url); if (u.pathname === "/api/week" && u.searchParams.get("check") === "1" && process.env.VERCEL_ENV === "preview") return next(); }
-
   const passcode = (process.env.APP_PASSCODE || "").trim();
   const secret = (process.env.SCRIPT_URL || "").trim();
   const url = new URL(request.url);
