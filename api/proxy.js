@@ -13,38 +13,6 @@ export default async function handler(req, res) {
 
   if (req.method === "OPTIONS") { res.status(200).end(); return; }
 
-  // Test-copy check, for finding out why data won't load. Never shows the address itself.
-  // Open /api/proxy?check=1 on a test copy. Removed before this goes live.
-  if (req.method === "GET" && req.query.check === "1" && process.env.VERCEL_ENV !== "production") {
-    const raw = process.env.SCRIPT_URL || "";
-    const u = raw.trim();
-    const report = {
-      privateAddressSaved: Boolean(u),
-      addressHasSpacesOrQuotes: raw !== u || /["']/.test(u),
-      addressLooksRight: /^https:\/\/script\.google\.com\/macros\/s\/[A-Za-z0-9_-]+\/exec$/.test(u),
-      addressEnding: u.slice(-6),
-    };
-    if (u) {
-      try {
-        const first = await fetch(u, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "getOrders" }), redirect: "manual" });
-        report.firstReply = first.status;
-        const loc = first.headers.get("location") || "";
-        const host = loc ? new URL(loc).hostname : "";
-        report.sentOnTo = host || "nowhere";
-        if (host.endsWith("googleusercontent.com")) {
-          const text = await (await fetch(loc)).text();
-          try { const j = JSON.parse(text); report.scriptAnswered = j.success ? "yes, with data" : "yes, with an error: " + String(j.error || "").slice(0, 120); }
-          catch { report.scriptAnswered = "no, it sent a web page instead of data"; }
-        } else if (host) {
-          report.scriptAnswered = "no, it sent us to a sign-in or other page";
-        } else {
-          report.scriptAnswered = "no, it gave no data";
-        }
-      } catch (e) { report.scriptAnswered = "could not reach it: " + e.message; }
-    }
-    return res.status(200).json(report);
-  }
-
   if (!GAS_URL) {
     return res.status(500).json({ success: false, error: "SCRIPT_URL is not set for this copy of the app" });
   }
