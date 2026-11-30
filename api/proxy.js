@@ -1,6 +1,10 @@
 export const config = { api: { bodyParser: false } };
 
-const GAS_URL = "https://script.google.com/macros/s/AKfycbzy58OU7c0PIq8QI4tNRAbo06_tUJ8d7EsL8bUS8WB6pj0VhE6Kp7uz_fy3Byv6Pn4P/exec";
+// The script's address is kept private in Vercel as SCRIPT_URL.
+// The old public address below is only a backup for the live app until it is retired.
+// Test copies have no backup, so a test copy that loads data proves SCRIPT_URL works.
+const BACKUP_GAS_URL = "https://script.google.com/macros/s/AKfycbzy58OU7c0PIq8QI4tNRAbo06_tUJ8d7EsL8bUS8WB6pj0VhE6Kp7uz_fy3Byv6Pn4P/exec";
+const GAS_URL = process.env.SCRIPT_URL || (process.env.VERCEL_ENV === "production" ? BACKUP_GAS_URL : "");
 
 export default async function handler(req, res) {
   res.setHeader("Access-Control-Allow-Origin", "*");
@@ -8,6 +12,10 @@ export default async function handler(req, res) {
   res.setHeader("Access-Control-Allow-Headers", "Content-Type");
 
   if (req.method === "OPTIONS") { res.status(200).end(); return; }
+
+  if (!GAS_URL) {
+    return res.status(500).json({ success: false, error: "SCRIPT_URL is not set for this copy of the app" });
+  }
 
   try {
     if (req.method === "GET") {
