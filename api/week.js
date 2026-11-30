@@ -1,6 +1,11 @@
 // This week's bake nights, read from the Bake Days calendar.
 // The calendar's private address is kept in Vercel as BAKE_DAYS_CALENDAR, never in this code.
-import ICAL from "ical.js";
+// The calendar reader is loaded when first needed, so a loading problem shows up as a message.
+let ICAL = null;
+async function calendarReader() {
+  if (!ICAL) { const m = await import("ical.js"); ICAL = m.default || m; }
+  return ICAL;
+}
 
 const ZONE = "America/New_York";
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -41,7 +46,8 @@ function thisWeek(now) {
   return { today: today.key, keys };
 }
 
-export function bakeWeek(icsText, now = new Date()) {
+export function bakeWeek(icsText, now = new Date(), reader = ICAL) {
+  const ICAL = reader;
   const root = new ICAL.Component(ICAL.parse(icsText));
   for (const tz of root.getAllSubcomponents("vtimezone")) ICAL.TimezoneService.register(tz);
 
@@ -107,6 +113,7 @@ export function bakeWeek(icsText, now = new Date()) {
 // without showing the address or any event names. Removed before this goes live.
 async function check(address) {
   const report = { saved: Boolean(address) };
+  try { await calendarReader(); report.readerLoads = true; } catch (e) { report.readerLoads = false; report.readerProblem = String(e.message).slice(0, 200); }
   if (!address) return report;
   let u = null;
   try { u = new URL(address); } catch (e) {}
@@ -120,6 +127,7 @@ async function check(address) {
     const text = await reply.text();
     report.isCalendarFile = text.startsWith("BEGIN:VCALENDAR");
     if (report.isCalendarFile) {
+      try { await calendarReader(); report.readerLoaded = true; } catch (e) { report.readerLoaded = false; report.readerProblem = String(e.message).slice(0, 200); return report; }
       const week = bakeWeek(text);
       report.bakeNightsThisWeek = week.days.reduce((t, d) => t + d.nights.length, 0);
     }
@@ -135,9 +143,11 @@ export default async function handler(req, res) {
   try {
     const reply = await fetch(address);
     if (!reply.ok) throw new Error(`The calendar answered ${reply.status}`);
+    await calendarReader();
     const week = bakeWeek(await reply.text());
     return res.status(200).json({ success: true, ...week });
   } catch (e) {
+    console.error("Bake Days read failed:", e && e.message);
     return res.status(200).json({ success: false, error: "Bake Days couldn't be read right now." });
   }
 }
