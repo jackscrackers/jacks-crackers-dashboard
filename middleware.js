@@ -1,8 +1,10 @@
 // Passcode sign-in for the whole app.
-// The passcode is kept in Vercel as APP_PASSCODE, never in this code.
+// The 6-digit passcode is kept in Vercel as APP_PASSCODE, never in this code.
 // A device that types it once is remembered for about six months.
-// Changing APP_PASSCODE in Vercel signs every device out.
-import { next } from "@vercel/functions";
+// Changing APP_PASSCODE (or SCRIPT_URL) in Vercel signs every device out.
+// Wrong tries: 5 from one place, or 20 in all, pause new sign-ins for 15 minutes.
+// Devices already signed in keep working during a pause.
+import { next, ipAddress } from "@vercel/functions";
 
 export const config = {
   // Everything except the Home Screen icons goes through the passcode check.
@@ -11,10 +13,32 @@ export const config = {
 
 const COOKIE = "jc_pass";
 const SIX_MONTHS = 60 * 60 * 24 * 182;
+const WINDOW_MS = 15 * 60 * 1000;
+const MAX_FROM_ONE_PLACE = 5;
+const MAX_IN_ALL = 20;
 
-async function tokenFor(passcode) {
+// Wrong-try counts kept by this server copy.
+const wrongByPlace = new Map();
+let wrongInAll = [];
+
+function recent(list, now) { return list.filter((t) => now - t < WINDOW_MS); }
+function isPaused(place, now) {
+  wrongInAll = recent(wrongInAll, now);
+  const mine = recent(wrongByPlace.get(place) || [], now);
+  wrongByPlace.set(place, mine);
+  return mine.length >= MAX_FROM_ONE_PLACE || wrongInAll.length >= MAX_IN_ALL;
+}
+function noteWrong(place, now) {
+  wrongInAll.push(now);
+  wrongByPlace.set(place, [...(wrongByPlace.get(place) || []), now]);
+  if (wrongByPlace.size > 5000) wrongByPlace.clear();
+}
+
+// The device token mixes in the private script address, which is secret,
+// so nobody can make a token by guessing the 6 digits.
+async function tokenFor(passcode, secret) {
   const enc = new TextEncoder();
-  const key = await crypto.subtle.importKey("raw", enc.encode(passcode), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  const key = await crypto.subtle.importKey("raw", enc.encode(secret + "|" + passcode), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
   const sig = new Uint8Array(await crypto.subtle.sign("HMAC", key, enc.encode("jc-shop-book-v1")));
   let text = "";
   for (const b of sig) text += String.fromCharCode(b);
@@ -53,29 +77,34 @@ input{width:100%;font-size:18px;padding:14px;border:2px solid #d8d4c8;border-rad
 button{width:100%;font-size:18px;font-weight:700;padding:14px;border:0;border-radius:10px;background:#e8be35;color:#262626;font-family:inherit}
 </style></head><body><form class="card" method="POST" action="/signin">
 <h1>Jack's Crackers</h1>
-${message ? `<p class="msg">${message}</p>` : `<p>Type your passcode once on this device.</p>`}
-<input type="password" name="passcode" autocomplete="current-password" aria-label="Passcode" placeholder="Passcode" required autofocus>
+${message ? `<p class="msg">${message}</p>` : `<p>Type your 6-digit passcode once on this device.</p>`}
+<input type="password" name="passcode" inputmode="numeric" pattern="[0-9]*" autocomplete="current-password" aria-label="Passcode" placeholder="6-digit passcode" required autofocus>
 <button type="submit">Open the app</button>
 </form></body></html>`;
   return new Response(html, { status, headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" } });
 }
 
 export default async function middleware(request) {
-  const passcode = process.env.APP_PASSCODE || "";
+  const passcode = (process.env.APP_PASSCODE || "").trim();
+  const secret = (process.env.SCRIPT_URL || "").trim();
   const url = new URL(request.url);
 
   // No passcode saved in Vercel: keep the app closed rather than open to anyone.
-  if (!passcode) {
+  if (!passcode || !secret) {
     if (url.pathname.startsWith("/api/")) return Response.json({ success: false, error: "The app's passcode isn't set up yet." }, { status: 503 });
     return new Response("The app's passcode isn't set up yet.", { status: 503, headers: { "Cache-Control": "no-store" } });
   }
 
-  const expected = await tokenFor(passcode);
+  const expected = await tokenFor(passcode, secret);
 
   if (url.pathname === "/signin" && request.method === "POST") {
+    const now = Date.now();
+    const place = ipAddress(request) || request.headers.get("x-forwarded-for") || "unknown";
+    if (isPaused(place, now)) return page("Too many wrong tries. Please wait 15 minutes, then try again.", 429);
     let typed = "";
-    try { typed = String((await request.formData()).get("passcode") || ""); } catch (e) {}
-    if (typed && sameText(await tokenFor(typed), expected)) {
+    try { typed = String((await request.formData()).get("passcode") || "").trim(); } catch (e) {}
+    if (typed && sameText(await tokenFor(typed, secret), expected)) {
+      wrongByPlace.delete(place);
       return new Response(null, {
         status: 303,
         headers: {
@@ -85,7 +114,8 @@ export default async function middleware(request) {
         },
       });
     }
-    // Slow down wrong tries.
+    // Count and slow down wrong tries.
+    noteWrong(place, now);
     await new Promise((r) => setTimeout(r, 1500));
     return page("That passcode didn't match. Please try again.", 401);
   }
