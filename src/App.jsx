@@ -123,11 +123,35 @@ function TodayView({workspace,onKitchen,onView}){
  <section className="t-card"><div className="t-head"><h3>Log a bake</h3></div><p className="t-muted">Opens Kitchen, the same Bake Reporter you use now.</p><div className="t-bake"><button className="t-gold" onClick={onKitchen}>Record a completed bake</button>{last&&<div className="t-last"><span>Last bake: {lastNames}{lastBags>0?', '+displayNumber(lastBags)+' bags':''}</span><span className={'t-pill'+(last.status==='POSTED'?' t-ok':'')}>{lastStatus(last.status)}</span></div>}</div></section>
  </div>;
 }
+const money=v=>'$'+Number(v||0).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2});
+const shortDate=d=>{if(!d)return '';const [y,m,day]=d.split('-').map(Number);return new Date(Date.UTC(y,m-1,day,12)).toLocaleDateString('en-US',{timeZone:'UTC',month:'short',day:'numeric',year:'numeric'});};
+function ShopsView(){
+ const [shops,setShops]=useState(null),[state,setState]=useState('loading'),[find,setFind]=useState(''),[open,setOpen]=useState(null);
+ useEffect(()=>{fetch('/api/shops').then(r=>r.json()).then(r=>{if(r.success){setShops(r.shops);setState('ok');}else setState(r.notSetUp?'notset':'error');}).catch(()=>setState('error'));},[]);
+ if(state==='loading')return <div className="today"><h2 className="t-hello">Shops</h2><section className="t-card"><p className="t-muted">Loading your shops…</p></section></div>;
+ if(state!=='ok')return <div className="today"><h2 className="t-hello">Shops</h2><section className="t-card"><p className="t-muted">{state==='notset'?"Shops isn't set up yet.":"Your shops couldn't be read right now. Try again in a minute."}</p></section></div>;
+ const shop=open&&shops.find(x=>x.name===open);
+ if(shop)return <div className="today">
+ <button className="t-back" onClick={()=>setOpen(null)}>‹ All shops</button>
+ <h2 className="t-hello">{shop.name}</h2>
+ {(shop.town||shop.state)&&<p className="t-where">{[shop.town,shop.state].filter(Boolean).join(', ')}</p>}
+ <section className="t-card"><div className="t-facts"><div><span>First order</span><strong>{shortDate(shop.firstOrder)}</strong></div><div><span>Last order</span><strong>{shortDate(shop.lastOrder)}</strong></div><div><span>Orders</span><strong>{shop.orderCount}</strong></div><div><span>Total spent</span><strong>{money(shop.totalSpent)}</strong></div></div>
+ {shop.topItems.length>0&&<p className="t-muted t-top">Buys most: {shop.topItems.map(i=>i.name).join(', ')}</p>}</section>
+ <section className="t-card"><div className="t-head"><h3>Orders</h3></div>{shop.orders.map((o,i)=><div className="t-order" key={o.number+':'+i}><div className="t-order-top"><strong>{shortDate(o.date)}</strong><span className="t-side">{o.number} · {money(o.total)}</span></div><div className="t-muted">{o.items.map(it=>it.qty+' '+it.name).join(' · ')||'No items listed'}</div></div>)}</section>
+ </div>;
+ const q=find.trim().toLowerCase();
+ const list=q?shops.filter(x=>x.name.toLowerCase().includes(q)||(x.town||'').toLowerCase().includes(q)):shops;
+ return <div className="today"><h2 className="t-hello">Shops</h2>
+ <input className="t-search" type="search" placeholder="Find a shop or town" value={find} onChange={e=>setFind(e.target.value)} aria-label="Find a shop or town"/>
+ <section className="t-card">{!list.length&&<p className="t-muted">No shops match that.</p>}{list.map(x=><button className="t-shop" key={x.name} onClick={()=>{setOpen(x.name);window.scrollTo(0,0);}}><span className="t-shop-name"><strong>{x.name}</strong>{(x.town||x.state)&&<small>{[x.town,x.state].filter(Boolean).join(', ')}</small>}</span><span className="t-side">Last order {shortDate(x.lastOrder)}<br/>{x.orderCount} {x.orderCount===1?'order':'orders'}</span></button>)}</section>
+ </div>;
+}
 function Dashboard({workspace,onKitchen}){
  const [view,setView]=useState('today'),[orders,setOrders]=useState(null),[orderError,setOrderError]=useState('');
  useEffect(()=>{if(view!=='orders'||orders)return;fetch('/api/proxy',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'getOrders'})}).then(r=>{if(!r.ok)throw Error();return r.json();}).then(r=>{if(!r.success||!Array.isArray(r.orders))throw Error();setOrders(r.orders);}).catch(()=>setOrderError('Orders could not be loaded. No example orders are displayed.'));},[view,orders]);
- return <div className={'content'+(view==='today'?' today-mode':'')}><div className="form-hdr"><h2>Your bake overview</h2><p>See what is needed, then record what you actually made.</p></div><nav className="nav" aria-label="Dashboard views">{[['today','Today'],['plan','What needs baking'],['inventory','Inventory'],['orders','Recent orders'],['bakes','Recent bakes'],['products','Products shown']].map(([key,label])=><button key={key} className={'nav-btn '+(view===key?'active':'')} aria-current={view===key?'page':undefined} onClick={()=>setView(key)}>{label}</button>)}</nav>
+ return <div className={'content'+(view==='today'||view==='shops'?' today-mode':'')}><div className="form-hdr"><h2>Your bake overview</h2><p>See what is needed, then record what you actually made.</p></div><nav className="nav" aria-label="Dashboard views">{[['today','Today'],['shops','Shops'],['plan','What needs baking'],['inventory','Inventory'],['orders','Recent orders'],['bakes','Recent bakes'],['products','Products shown']].map(([key,label])=><button key={key} className={'nav-btn '+(view===key?'active':'')} aria-current={view===key?'page':undefined} onClick={()=>setView(key)}>{label}</button>)}</nav>
  {view==='today'&&<TodayView workspace={workspace} onKitchen={onKitchen} onView={setView}/>}
+ {view==='shops'&&<ShopsView/>}
  {view==='plan'&&<div className="dashboard-grid"><section><PlanView workspace={workspace} onKitchen={onKitchen}/></section><RecentBakes workspace={workspace}/></div>}
  {view==='inventory'&&<PlanView workspace={workspace} inventoryOnly/>}
  {view==='bakes'&&<RecentBakes workspace={workspace}/>}
@@ -392,6 +416,21 @@ body .ab-lbl{font-size:14px}body .chip-lbl{color:var(--tx)}
 .t-last{display:flex;flex-direction:column;align-items:flex-end;gap:4px;font-size:14px;font-weight:600}
 .t-pill{border-radius:999px;padding:3px 10px;font-size:12px;font-weight:700;background:#f4f3ef;color:#6b6b65}
 .t-pill.t-ok{background:#EAF3DE;color:#3B6D11}
+.t-search{width:100%;font-size:16px;padding:12px 14px;border-radius:10px;border:0;font-family:inherit}
+.t-shop{display:flex;justify-content:space-between;align-items:center;gap:12px;width:100%;text-align:left;background:none;border:0;border-bottom:1px solid rgba(0,0,0,0.08);padding:12px 0;font:inherit;color:#262626;cursor:pointer}
+.t-shop:last-child{border-bottom:0}
+.t-shop-name{display:flex;flex-direction:column;gap:2px}
+.t-shop-name small{color:#6b6b65;font-size:13px}
+.t-back{background:none;border:0;color:#fff;font-weight:700;font-size:15px;padding:4px 0;cursor:pointer;text-align:left}
+.t-where{color:#e8f0ea;margin-top:-8px}
+.t-facts{display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:10px}
+.t-facts div{display:flex;flex-direction:column;gap:2px}
+.t-facts span{color:#6b6b65;font-size:13px}
+.t-facts strong{font-size:17px}
+.t-top{margin-top:10px}
+.t-order{padding:10px 0;border-bottom:1px solid rgba(0,0,0,0.08)}
+.t-order:last-child{border-bottom:0}
+.t-order-top{display:flex;justify-content:space-between;gap:10px;margin-bottom:2px}
 
 `;
 
