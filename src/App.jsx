@@ -113,6 +113,21 @@ function BakeWeek(){
  {rows.map(r=><div className={'t-row'+(r.isToday?' t-today':'')} key={r.key}><strong className="t-day">{r.isToday?'Tonight':r.day}</strong><span className="t-main">{r.flavor||'Flavor not set yet'}</span><span className="t-side">{r.start?r.start+(r.end?'–'+r.end:''):''}</span></div>)}
  </section>;
 }
+function mailWhen(iso){const d=new Date(iso);if(isNaN(d))return '';const day=x=>new Intl.DateTimeFormat('en-CA',{timeZone:'America/New_York'}).format(x);const now=new Date();if(day(d)===day(now))return d.toLocaleTimeString('en-US',{timeZone:'America/New_York',hour:'numeric',minute:'2-digit'});if(day(d)===day(new Date(now.getTime()-864e5)))return 'Yesterday';return d.toLocaleDateString('en-US',{timeZone:'America/New_York',month:'short',day:'numeric'});}
+function ReplyList(){
+ const [mail,setMail]=useState(null),[state,setState]=useState('loading'),[all,setAll]=useState(false);
+ useEffect(()=>{fetch('/api/mail').then(r=>r.json()).then(r=>{if(r.success){setMail(r);setState('ok');}else setState(r.notSetUp?'notset':'error');}).catch(()=>setState('error'));},[]);
+ const list=state==='ok'?mail.threads:[];
+ const shown=all?list:list.slice(0,5);
+ return <section className="t-card"><div className="t-head"><h3>To reply to</h3>{state==='ok'&&mail.mailbox&&<small>from {mail.mailbox}</small>}</div>
+ {state==='loading'&&<p className="t-muted">Checking your shop emails…</p>}
+ {state==='notset'&&<p className="t-muted">Email reading isn't set up yet.</p>}
+ {state==='error'&&<p className="t-muted">Your shop emails couldn't be read right now. The rest of Today still works.</p>}
+ {state==='ok'&&!list.length&&<p className="t-muted">No shop emails waiting on you.</p>}
+ {shown.map((t,i)=><a className="t-mail" key={t.link+':'+i} href={t.link} target="_blank" rel="noopener noreferrer"><span className="t-mail-top"><strong>{t.shop}</strong><span className="t-side">{mailWhen(t.date)}</span></span><span className="t-mail-subj">{t.subject}{t.from&&t.from!==t.shop?' · '+t.from:''}</span><span className="t-muted t-mail-snip">{t.snippet}</span></a>)}
+ {list.length>5&&<button className="t-link" onClick={()=>setAll(a=>!a)}>{all?'Show fewer':'Show all '+list.length+' ›'}</button>}
+ </section>;
+}
 function TodayView({workspace,onKitchen,onView}){
  const [orders,setOrders]=useState(null),[orderError,setOrderError]=useState(''),[local]=useState(readReceipts);
  useEffect(()=>{fetch('/api/proxy',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'getOrders'})}).then(r=>{if(!r.ok)throw Error();return r.json();}).then(r=>{if(!r.success||!Array.isArray(r.orders))throw Error();setOrders(r.orders);}).catch(()=>setOrderError('Orders could not be loaded right now.'));},[]);
@@ -125,7 +140,7 @@ function TodayView({workspace,onKitchen,onView}){
  <BakeWeek/>
  <div className="t-pair">
  <section className="t-card"><div className="t-head"><h3>Recent orders</h3></div>{orderError&&<p className="t-muted">{orderError}</p>}{!orders&&!orderError&&<p className="t-muted">Loading orders…</p>}{orders?.length===0&&<p className="t-muted">No orders to show.</p>}{orders?.slice(0,3).map((o,i)=><div className="t-row" key={`${o.id}:${i}`}><span className="t-main">{o.customer}</span><span className="t-side">{o.status}</span></div>)}<button className="t-link" onClick={()=>onView('orders')}>All orders ›</button></section>
- <section className="t-card"><div className="t-head"><h3>To reply to</h3></div><p className="t-muted">Shop emails waiting on your answer will show here once email reading is added.</p></section>
+ <ReplyList/>
  </div>
  <section className="t-card"><div className="t-head"><h3>Log a bake</h3></div><p className="t-muted">Opens Kitchen, the same Bake Reporter you use now.</p><div className="t-bake"><button className="t-gold" onClick={onKitchen}>Record a completed bake</button>{last&&<div className="t-last"><span>Last bake: {lastNames}{lastBags>0?', '+displayNumber(lastBags)+' bags':''}</span><span className={'t-pill'+(last.status==='POSTED'?' t-ok':'')}>{lastStatus(last.status)}</span></div>}</div></section>
  </div>;
@@ -424,6 +439,11 @@ body .ab-lbl{font-size:14px}body .chip-lbl{color:var(--tx)}
 .t-last{display:flex;flex-direction:column;align-items:flex-end;gap:4px;font-size:14px;font-weight:600}
 .t-pill{border-radius:999px;padding:3px 10px;font-size:12px;font-weight:700;background:#f4f3ef;color:#6b6b65}
 .t-pill.t-ok{background:#EAF3DE;color:#3B6D11}
+.t-mail{display:flex;flex-direction:column;gap:2px;padding:10px 0;border-bottom:1px solid rgba(0,0,0,0.08);text-decoration:none;color:#262626}
+.t-mail:last-of-type{border-bottom:0}
+.t-mail-top{display:flex;justify-content:space-between;gap:10px}
+.t-mail-subj{font-size:15px}
+.t-mail-snip{font-size:14px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
 .t-search{width:100%;font-size:16px;padding:12px 14px;border-radius:10px;border:0;font-family:inherit}
 .t-shop{display:flex;justify-content:space-between;align-items:center;gap:12px;width:100%;text-align:left;background:none;border:0;border-bottom:1px solid rgba(0,0,0,0.08);padding:12px 0;font:inherit;color:#262626;cursor:pointer}
 .t-shop:last-child{border-bottom:0}
