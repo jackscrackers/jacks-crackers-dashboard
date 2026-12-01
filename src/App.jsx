@@ -55,11 +55,18 @@ function PlanEditor({workspace}){
   else setMessage(result.error||'The save could not be confirmed. Keep these entries and load the saved plan before trying again.');
   setSaving(false);
  }
- return <section className="panel plan-editor"><h3>Plan this day’s batches</h3><p className="help">Choose the batch size and number of batches for {data.planDate}. These are planning choices. Confirm the actual batch size when you record a completed bake.</p>
+ return <section className="panel plan-editor"><h3>Plan this day’s batches</h3><p className="help">Each flavor shows what it needs, with its plan boxes right under it. Choose the batch size and number of batches for {data.planDate}. These are planning choices. Confirm the actual batch size when you record a completed bake.</p>
  <fieldset disabled={saving} style={{border:0,padding:0}}>{data.plan.map(r=>{
   const e=edits[r.flavor],value=e||{batchSize:r.batchSize,plannedBatches:r.plannedBatches};
   const change=(key,v)=>setEdits(old=>({...old,[r.flavor]:{...(old[r.flavor]||{batchSize:r.batchSize,plannedBatches:r.plannedBatches,expected:[r.batchSize,r.plannedBatches]}),[key]:v===''?'':Number(v)}}));
-  return <div className="planning-row" key={r.flavor}><strong>{r.flavor}</strong><label>Batch size<input aria-label={r.flavor+' planning batch size'} type="number" inputMode="decimal" min="0.01" step="any" value={value.batchSize??''} onChange={ev=>change('batchSize',ev.target.value)}/></label><label>Planned batches<input aria-label={r.flavor+' planned batches'} type="number" inputMode="decimal" min="0" step="any" value={value.plannedBatches??''} onChange={ev=>change('plannedBatches',ev.target.value)}/></label></div>;
+  return <article className="plan-card" key={r.flavor}>
+  <div className="plan-name"><h3>{r.flavor}</h3>{typeof r.needed==='number'&&r.needed>0&&<span className="badge b-pend">More needed</span>}</div>
+  <div className="plan-numbers"><Figure label="Customers waiting" value={r.waiting}/><Figure label="In stock" value={r.stockEquivalent}/><Figure label="Still to bake" value={r.needed}/><Figure label="Batches estimated" value={r.batchesNeeded}/></div>
+  <div className="planning-row"><label>Batch size<input aria-label={r.flavor+' planning batch size'} type="number" inputMode="decimal" min="0.01" step="any" value={value.batchSize??''} onChange={ev=>change('batchSize',ev.target.value)}/></label><label>Planned batches<input aria-label={r.flavor+' planned batches'} type="number" inputMode="decimal" min="0" step="any" value={value.plannedBatches??''} onChange={ev=>change('plannedBatches',ev.target.value)}/></label></div>
+  <details><summary>Package quantities and plan details</summary><div className="package-details"><p>Stock: regular / single {displayNumber(r.stock.s45)} · 15 oz {displayNumber(r.stock.s15)} · 45 oz {displayNumber(r.stock.s450)}</p><p>Waiting: regular / single {displayNumber(r.demand.s45)} · 15 oz {displayNumber(r.demand.s15)} · 45 oz {displayNumber(r.demand.s450)} · 2 oz {displayNumber(r.demand.s2)}</p><p>Plan’s batch size: {displayNumber(r.batchSize)} · Planned batches: {displayNumber(r.plannedBatches)} · Planned output: {displayNumber(r.plannedOutput)}</p><p>{r.demandStatus}</p>{(r.packageStock||[]).map(p=><p key={p.itemId}>{p.label}: stock {displayNumber(p.stock)} · waiting {displayNumber(p.demand)}</p>)}</div></details>
+  {r.stockStatus&&<p className="notice">{r.stockStatus}</p>}
+  {Object.values(r.stock).some(x=>typeof x==='number'&&x<0)&&<p className="notice">A stock figure is negative and needs attention. It has been kept visible.</p>}
+  </article>;
  })}<button className="sub-btn" disabled={!Object.keys(edits).length||saving||Object.values(edits).some(e=>typeof e.batchSize!=='number'||e.batchSize<=0||typeof e.plannedBatches!=='number'||e.plannedBatches<0)} onClick={save}>{saving?'Saving plan…':'Save plan'}</button></fieldset>
  {message&&<p role="status" className="help">{message}</p>}</section>;
 }
@@ -69,13 +76,13 @@ function PlanView({workspace,onKitchen,inventoryOnly=false}){
  <div className="feed-status">{data.feeds.map(f=><div key={f.name}><strong>{f.name}:</strong> {f.status||'Unknown'} · Last success: {when(f.success)}{f.detail&&f.status!=='Updated'&&<p className="notice">{f.detail}</p>}</div>)}</div>
  <p className="help">{inventoryOnly?'Stock is shown by package size. A dash means that size is not supplied by this stock view.':'These are the existing plan’s figures. Combined amounts use regular-bag equivalents; package quantities are shown separately. Batch estimates use the size already entered in the plan.'}</p>
  {!inventoryOnly&&<PlanEditor workspace={workspace}/>}
- <div className="plan-list">{data.plan.map(r=><article className="plan-card" key={r.flavor}>
+ {inventoryOnly&&<div className="plan-list">{data.plan.map(r=><article className="plan-card" key={r.flavor}>
  <div className="plan-name"><h3>{r.flavor}</h3>{!inventoryOnly&&typeof r.needed==='number'&&r.needed>0&&<span className="badge b-pend">More needed</span>}</div>
  {inventoryOnly?<div className="plan-numbers"><Figure label="Regular / single" value={r.stock.s45}/><Figure label="15 oz bags" value={r.stock.s15}/><Figure label="45 oz bags" value={r.stock.s450}/>{(r.packageStock||[]).map(p=><Figure key={p.itemId} label={p.label+" bags"} value={p.stock}/>)}</div>:<><div className="plan-numbers"><Figure label="Customers waiting" value={r.waiting}/><Figure label="In stock" value={r.stockEquivalent}/><Figure label="Still to bake" value={r.needed}/><Figure label="Batches estimated" value={r.batchesNeeded}/></div>
  <details><summary>Package quantities and plan details</summary><div className="package-details"><p>Stock: regular / single {displayNumber(r.stock.s45)} · 15 oz {displayNumber(r.stock.s15)} · 45 oz {displayNumber(r.stock.s450)}</p><p>Waiting: regular / single {displayNumber(r.demand.s45)} · 15 oz {displayNumber(r.demand.s15)} · 45 oz {displayNumber(r.demand.s450)} · 2 oz {displayNumber(r.demand.s2)}</p><p>Plan’s batch size: {displayNumber(r.batchSize)} · Planned batches: {displayNumber(r.plannedBatches)} · Planned output: {displayNumber(r.plannedOutput)}</p><p>{r.demandStatus}</p>{(r.packageStock||[]).map(p=><p key={p.itemId}>{p.label}: stock {displayNumber(p.stock)} · waiting {displayNumber(p.demand)}</p>)}</div></details></>}
  {r.stockStatus&&<p className="notice">{r.stockStatus}</p>}
  {Object.values(r.stock).some(x=>typeof x==='number'&&x<0)&&<p className="notice">A stock figure is negative and needs attention. It has been kept visible.</p>}
- </article>)}</div>{!inventoryOnly&&<button className="sub-btn" onClick={onKitchen}>Record a completed bake</button>}
+ </article>)}</div>}{!inventoryOnly&&<button className="sub-btn" onClick={onKitchen}>Record a completed bake</button>}
  </>}</>;
 }
 function Figure({label,value}){return <div><span>{label}</span><strong>{displayNumber(value)}</strong></div>;}
@@ -346,6 +353,7 @@ body .planning-row{display:grid;grid-template-columns:minmax(140px,2fr) 1fr 1fr;
 body .planning-row label{display:flex;flex-direction:column;gap:6px;font-size:14px}
 body .planning-row input{width:100%;min-height:48px;padding:10px;border:1px solid var(--bdr2);border-radius:8px;font:inherit;background:var(--surf);color:var(--tx)}
 body .plan-editor .sub-btn{margin-top:16px}
+.plan-card .planning-row{grid-template-columns:1fr 1fr;border-bottom:0;padding:4px 0 8px}
 @media(max-width:539px){body .planning-row{grid-template-columns:1fr 1fr}body .planning-row strong{grid-column:1/-1}}
 /* Additive sizing/layout only: bake arithmetic and bulk controls are unchanged. */
 html body{font-family:'Mulish',sans-serif;font-size:16px}
