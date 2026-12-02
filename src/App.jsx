@@ -39,13 +39,13 @@ function ReadStatus({workspace}){
  const {data,error,loading,load}=workspace;
  const times=(data?.feeds||[]).map(f=>new Date(f.success)).filter(d=>!isNaN(d));
  const sosTime=times.length?new Date(Math.min(...times.map(d=>d.getTime()))):null;
- return <div className="read-status">{data&&<p className="sos-time">Last updated from SOS: <strong>{sosTime?when(sosTime):'Not available'}</strong></p>}<p>{loading?'Loading saved figures…':'Reload shows the latest saved figures. It doesn’t ask SOS for new ones.'}</p>{error&&<p role="alert">{error}{data&&' Previously loaded figures remain below.'}</p>}<button className="sec-btn" disabled={loading} onClick={load}>Reload saved figures</button></div>;
+ return <div className="read-status"><p className="sos-time">{loading&&!data?'Loading figures…':<>Last updated from SOS: <strong>{sosTime?when(sosTime):'Not available'}</strong></>}</p><button className="sec-btn" disabled={loading} onClick={load}>{loading?'Reloading…':'Reload saved figures'}</button>{error&&<p role="alert" className="notice">{error}{data&&' Previously loaded figures remain below.'}</p>}</div>;
 }
 function ProductVisibility({workspace}){
  const [changes,setChanges]=useState({}),[message,setMessage]=useState(''),[saving,setSaving]=useState(false);
  const data=workspace.data;
  async function save(){setSaving(true);const result=await apiCall('saveProductVisibility',{products:changes});if(result.success){setChanges({});setMessage('Products shown in the app have been saved for all devices.');await workspace.load();}else setMessage(result.error||'The save could not be confirmed. Load the saved settings before trying again.');setSaving(false);}
- return <section className="panel"><h2>Products shown in the app</h2><p className="help">Turn a product off when you are not making it. It disappears from Inventory, the bake overview, and new Kitchen choices. Stock records, recipes, and bake history stay saved. Unfinished bakes already on this device are kept.</p><ReadStatus workspace={workspace}/>{data&&<><fieldset disabled={saving} style={{border:0,padding:0}}>{data.products.map(name=><label className="visibility-row" key={name}><input type="checkbox" checked={changes[name]??shown(data,name)} onChange={e=>setChanges(c=>({...c,[name]:e.target.checked}))}/><span>{name}{!data.productionProducts.includes(name)&&<small>Production setup needed before recording a bake.</small>}</span></label>)}<button className="sub-btn" disabled={saving||!Object.keys(changes).length} onClick={save}>{saving?'Saving products…':'Save products shown'}</button></fieldset>{message&&<p role="status">{message}</p>}<p className="help">These switches use existing SOS product records. Turning one on shows its saved stock and planning view. Production entry requires a completed recipe and packaging setup.</p></>}</section>;
+ return <section className="panel"><p className="help">Turn off a product you’re not making. Its records stay saved.</p>{!data&&<p className="help">{workspace.loading?'Loading products…':workspace.error||'Products could not be loaded.'}</p>}{data&&<><fieldset disabled={saving} style={{border:0,padding:0}}>{data.products.map(name=><label className="visibility-row" key={name}><input type="checkbox" checked={changes[name]??shown(data,name)} onChange={e=>setChanges(c=>({...c,[name]:e.target.checked}))}/><span>{name}{!data.productionProducts.includes(name)&&<small>Production setup needed before recording a bake.</small>}</span></label>)}<button className="sub-btn" disabled={saving||!Object.keys(changes).length} onClick={save}>{saving?'Saving products…':'Save products shown'}</button></fieldset>{message&&<p role="status">{message}</p>}</>}</section>;
 }
 function PlanEditor({workspace}){
  const [edits,setEdits]=useState({}),[message,setMessage]=useState(''),[saving,setSaving]=useState(false);
@@ -62,7 +62,7 @@ function PlanEditor({workspace}){
  const chosen=[32,40,50].find(n=>crackers.length&&crackers.every(r=>sizeNow(r)===n));
  const pickSize=n=>setEdits(old=>{const next={...old};crackers.forEach(r=>{const prev=old[r.flavor]||{batchSize:r.batchSize,plannedBatches:r.plannedBatches,expected:[r.batchSize,r.plannedBatches]};next[r.flavor]={...prev,batchSize:n,plannedBatches:typeof prev.plannedBatches==='number'?prev.plannedBatches:0};});return next;});
  const estimate=(r,size)=>{if(typeof r.needed!=='number'||!(size>0))return r.batchesNeeded;if(size===r.batchSize)return r.batchesNeeded;const exact=r.needed/size;const roundsUp=typeof r.batchesNeeded==='number'&&r.batchSize>0&&r.batchesNeeded===Math.ceil(r.needed/r.batchSize);return roundsUp?Math.ceil(exact):exact;};
- return <section className="panel plan-editor"><h3>Plan this day’s batches</h3><p className="help">Each flavor shows what it needs, with its plan boxes right under it. Choose the batch size and number of batches for {data.planDate}. These are planning choices. Confirm the actual batch size when you record a completed bake.</p>
+ return <section className="panel plan-editor"><h3>Plan for {data.planDate}</h3>
  {crackers.length>0&&<div className="size-pick" role="group" aria-label="Batch size for every cracker flavor"><span>Batch size for this bake</span><div>{[[32,'Small'],[40,'Just me'],[50,'Two of us']].map(([n,label])=><button type="button" key={n} className={'size-btn'+(chosen===n?' on':'')} aria-pressed={chosen===n} disabled={saving} onClick={()=>pickSize(n)}><strong>{n}</strong><small>{label}</small></button>)}</div><p className="help">Sets every cracker flavor. You can still change one flavor below. Tap Save plan to keep it.</p></div>}
  <fieldset disabled={saving} style={{border:0,padding:0}}>{data.plan.map(r=>{
   const e=edits[r.flavor],value=e||{batchSize:r.batchSize,plannedBatches:r.plannedBatches};
@@ -81,8 +81,7 @@ function PlanEditor({workspace}){
 function PlanView({workspace,onKitchen,inventoryOnly=false}){
  const data=workspace.data?{...workspace.data,plan:workspace.data.plan.filter(r=>shown(workspace.data,r.flavor))}:null;
  return <><ReadStatus workspace={workspace}/>{data&&<>
- <div className="feed-status">{data.feeds.map(f=><div key={f.name}><strong>{f.name}:</strong> {f.status||'Unknown'} · Last success: {when(f.success)}{f.detail&&f.status!=='Updated'&&<p className="notice">{f.detail}</p>}</div>)}</div>
- <p className="help">{inventoryOnly?'Stock is shown by package size. A dash means that size is not supplied by this stock view.':'These are the existing plan’s figures. Combined amounts use regular-bag equivalents; package quantities are shown separately. Batch estimates use the size already entered in the plan.'}</p>
+ {data.feeds.filter(f=>f.status!=='Updated').map(f=><p className="notice" key={f.name}>{f.name} from SOS: {f.status||'Unknown'}{f.detail?' · '+f.detail:''}</p>)}
  {!inventoryOnly&&<PlanEditor workspace={workspace}/>}
  {inventoryOnly&&<div className="plan-list">{data.plan.map(r=><article className="plan-card" key={r.flavor}>
  <div className="plan-name"><h3>{r.flavor}</h3>{!inventoryOnly&&typeof r.needed==='number'&&r.needed>0&&<span className="badge b-pend">More needed</span>}</div>
@@ -94,16 +93,16 @@ function PlanView({workspace,onKitchen,inventoryOnly=false}){
  </>}</>;
 }
 function Figure({label,value}){return <div><span>{label}</span><strong>{displayNumber(value)}</strong></div>;}
-function RecentBakes({workspace}){
+function RecentBakes({workspace,standalone=false}){
  const [local,setLocal]=useState(readReceipts);
  useEffect(()=>{const changed=()=>setLocal(readReceipts());window.addEventListener('jc-bake-saved',changed);return()=>window.removeEventListener('jc-bake-saved',changed);},[]);
  const recent=mergeReceipts(workspace.data?.recent||[],local);
- return <section className="recent-bakes"><h2>Recent bakes</h2><p className="help">Saved entries are shared through the app. Unfinished drafts stay on the device where you entered them.</p><ReadStatus workspace={workspace}/>
+ return <section className="recent-bakes">{standalone?<ReadStatus workspace={workspace}/>:<h2>Recent bakes</h2>}
  {!recent.length&&<p className="panel">{workspace.loading?'Loading recent bakes…':workspace.error?'Recent bakes are unavailable. This does not mean there are none.':'No saved bake records to show yet.'}</p>}
  {recent.map(r=><article className="receipt" key={r.sessionId}>
  <div className="plan-name"><strong>{when(r.timestamp)}</strong><span className={'badge '+(r.status==='POSTED'?'b-ship':'b-pend')}>{r.status==='POSTED'?'Reached SOS':r.status==='ATTENTION'?'Needs attention':r.status==='LEGACY'?'Earlier bake':'Saved · waiting for SOS'}</span></div>
  <ul>{r.flavors.map(f=><li key={f.flavor}><strong>{f.flavor}</strong>{f.totalOz!=null&&<> · {displayNumber(f.totalOz)} oz</>}<div>{[['s45','4.5 oz'],['s15','15 oz'],['s450','45 oz'],['s2','2 oz']].filter(([key])=>f.bags?.[key]>0).map(([key,label])=>`${displayNumber(f.bags[key])} × ${key==='s45'&&SHORTBREAD.includes(f.flavor)?'packs':label}`).join(' · ')}</div></li>)}</ul>
- {r.status==='POSTED'?<p>SOS has recorded this bake.{r.recordIds?.length>0&&' Record '+r.recordIds.join(', ')+'.'} Stock figures follow the existing stock update.</p>:r.status==='LEGACY'?<p>Saved before automatic SOS tracking. Its SOS result is not supplied here.</p>:r.status==='ATTENTION'?<p className="notice">The bake is saved, but posting needs review. Do not enter it again or adjust stock to compensate. Keep this receipt for review.</p>:<p>The bake is saved. SOS posting normally runs every five minutes. Do not enter it again.</p>}
+ {r.status==='POSTED'?(r.recordIds?.length>0&&<p className="help">SOS record {r.recordIds.join(', ')}</p>):r.status==='LEGACY'?null:r.status==='ATTENTION'?<p className="notice">The bake is saved, but posting needs review. Do not enter it again or adjust stock to compensate. Keep this receipt for review.</p>:<p className="help">Saved. It reaches SOS within a few minutes. Don’t enter it again.</p>}
  <small>Reference: {r.sessionId}</small></article>)}
  </section>;
 }
@@ -164,14 +163,14 @@ function ShopsView(){
 function Dashboard({workspace,onKitchen}){
  const [view,setView]=useState('today'),[orders,setOrders]=useState(null),[orderError,setOrderError]=useState('');
  useEffect(()=>{if(view!=='orders'||orders)return;fetch('/api/proxy',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'getOrders'})}).then(r=>{if(!r.ok)throw Error();return r.json();}).then(r=>{if(!r.success||!Array.isArray(r.orders))throw Error();setOrders(r.orders);}).catch(()=>setOrderError('Orders could not be loaded. No example orders are displayed.'));},[view,orders]);
- return <div className={'content'+(view==='today'||view==='shops'?' today-mode':'')}><div className="form-hdr"><h2>Your bake overview</h2><p>See what is needed, then record what you actually made.</p></div><nav className="nav" aria-label="Dashboard views">{[['today','Today'],['shops','Shops'],['plan','What needs baking'],['inventory','Inventory'],['orders','Recent orders'],['bakes','Recent bakes'],['products','Products shown']].map(([key,label])=><button key={key} className={'nav-btn '+(view===key?'active':'')} aria-current={view===key?'page':undefined} onClick={()=>setView(key)}>{label}</button>)}</nav>
+ return <div className="content today-mode"><div className="form-hdr"><h2>Your bake overview</h2><p>See what is needed, then record what you actually made.</p></div><nav className="nav" aria-label="Dashboard views">{[['today','Today'],['shops','Shops'],['plan','What needs baking'],['inventory','Inventory'],['orders','Recent orders'],['bakes','Recent bakes'],['products','Products shown']].map(([key,label])=><button key={key} className={'nav-btn '+(view===key?'active':'')} aria-current={view===key?'page':undefined} onClick={()=>setView(key)}>{label}</button>)}</nav>
  {view==='today'&&<TodayView workspace={workspace} onKitchen={onKitchen} onView={setView}/>}
  {view==='shops'&&<ShopsView/>}
- {view==='plan'&&<div className="dashboard-grid"><section><PlanView workspace={workspace} onKitchen={onKitchen}/></section><RecentBakes workspace={workspace}/></div>}
- {view==='inventory'&&<PlanView workspace={workspace} inventoryOnly/>}
- {view==='bakes'&&<RecentBakes workspace={workspace}/>}
- {view==='products'&&<ProductVisibility workspace={workspace}/>}
- {view==='orders'&&<section className="panel"><h3>Latest 20 orders in the saved order view</h3><p className="help">For baking quantities, use What needs baking. Amounts are omitted when the source does not supply them.</p>{orderError&&<p role="alert">{orderError}</p>}{!orders&&!orderError&&<p>Loading orders…</p>}{orders?.length===0&&<p>No orders supplied by this view.</p>}{orders?.map((o,i)=><div className="order-row" key={`${o.id}:${i}`}><span>{o.id}</span><strong>{o.customer}</strong><span>{o.status}</span></div>)}</section>}
+ {view==='plan'&&<><h2 className="t-hello">What needs baking</h2><div className="dashboard-grid"><section><PlanView workspace={workspace} onKitchen={onKitchen}/></section><RecentBakes workspace={workspace}/></div></>}
+ {view==='inventory'&&<><h2 className="t-hello">Inventory</h2><PlanView workspace={workspace} inventoryOnly/></>}
+ {view==='bakes'&&<><h2 className="t-hello">Recent bakes</h2><RecentBakes workspace={workspace} standalone/></>}
+ {view==='products'&&<><h2 className="t-hello">Products shown</h2><ProductVisibility workspace={workspace}/></>}
+ {view==='orders'&&<><h2 className="t-hello">Recent orders</h2><section className="panel">{orderError&&<p role="alert">{orderError}</p>}{!orders&&!orderError&&<p>Loading orders…</p>}{orders?.length===0&&<p>No orders supplied by this view.</p>}{orders?.map((o,i)=><div className="order-row" key={`${o.id}:${i}`}><span>{o.id}</span><strong>{o.customer}</strong><span>{o.status}</span></div>)}</section></>}
  </div>;
 }
 async function sendSavedBake(){const payload=pendingBake();const result=await sendExistingBake();try{rememberReceipt(payload,result);}catch(e){}return result;}
@@ -422,6 +421,16 @@ body .ab-lbl{font-size:14px}body .chip-lbl{color:var(--tx)}
 .today-mode .nav-btn{background:transparent;color:#fff;border:1px solid rgba(255,255,255,0.55)}
 .today-mode .nav-btn.active{background:#e8be35;color:#262626;border-color:#e8be35}
 .today{display:grid;gap:12px}
+.today-mode .panel,.today-mode .plan-card,.today-mode .receipt,.today-mode .read-status,.today-mode .size-pick{--bg:#faf9f6;--surf:#fff;--surf2:#f4f3ef;--bdr:rgba(0,0,0,0.08);--bdr2:rgba(0,0,0,0.15);--tx:#1a1a18;--mu:#6b6b65;--gn:#3B6D11;--gn-bg:#EAF3DE;--am:#854F0B;--am-bg:#FAEEDA;--co:#993C1D;--co-bg:#FAECE7;background:#faf9f6;color:#262626;border:0;border-radius:12px}
+.today-mode .plan-editor{background:transparent;padding:0;border:0}
+.today-mode .plan-editor>h3,.today-mode .recent-bakes>h2{color:#fff}
+.today-mode .t-hello{margin-bottom:12px}
+.today-mode .read-status{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px 12px;padding:10px 14px}
+.today-mode .read-status .sos-time{margin:0;font-size:15px}
+.today-mode .read-status .sec-btn{flex:0 0 auto;color:#262626;border-color:rgba(0,0,0,0.2)}
+.today-mode .read-status .notice{flex-basis:100%;margin:0}
+.today-mode .panel .help,.today-mode .receipt .help{margin:4px 0 8px}
+.today-mode>.notice,.today-mode section>.notice{margin:0 0 12px}
 .today .t-hello{color:#fff;font-size:28px;margin:2px 0 2px}
 .t-card{background:#faf9f6;color:#262626;border-radius:12px;padding:14px 16px}
 .t-head{display:flex;justify-content:space-between;align-items:baseline;gap:8px;margin-bottom:8px}
