@@ -37,7 +37,9 @@ function useWorkspace(apiCall){
 }
 function ReadStatus({workspace}){
  const {data,error,loading,load}=workspace;
- return <div className="read-status"><p>{loading?'Loading saved figures…':data?'App last read these figures '+when(data.readAt):'No figures loaded.'} This does not run a spreadsheet or SOS update.</p>{error&&<p role="alert">{error}{data&&' Previously loaded figures remain below.'}</p>}<button className="sec-btn" disabled={loading} onClick={load}>Load latest saved figures</button></div>;
+ const times=(data?.feeds||[]).map(f=>new Date(f.success)).filter(d=>!isNaN(d));
+ const sosTime=times.length?new Date(Math.min(...times.map(d=>d.getTime()))):null;
+ return <div className="read-status">{data&&<p className="sos-time">Last updated from SOS: <strong>{sosTime?when(sosTime):'Not available'}</strong></p>}<p>{loading?'Loading saved figures…':'Reload shows the latest saved figures. It doesn’t ask SOS for new ones.'}</p>{error&&<p role="alert">{error}{data&&' Previously loaded figures remain below.'}</p>}<button className="sec-btn" disabled={loading} onClick={load}>Reload saved figures</button></div>;
 }
 function ProductVisibility({workspace}){
  const [changes,setChanges]=useState({}),[message,setMessage]=useState(''),[saving,setSaving]=useState(false);
@@ -55,13 +57,19 @@ function PlanEditor({workspace}){
   else setMessage(result.error||'The save could not be confirmed. Keep these entries and load the saved plan before trying again.');
   setSaving(false);
  }
+ const crackers=data.plan.filter(r=>!SHORTBREAD.includes(r.flavor));
+ const sizeNow=r=>{const e=edits[r.flavor];return e?e.batchSize:r.batchSize;};
+ const chosen=[32,40,50].find(n=>crackers.length&&crackers.every(r=>sizeNow(r)===n));
+ const pickSize=n=>setEdits(old=>{const next={...old};crackers.forEach(r=>{const prev=old[r.flavor]||{batchSize:r.batchSize,plannedBatches:r.plannedBatches,expected:[r.batchSize,r.plannedBatches]};next[r.flavor]={...prev,batchSize:n,plannedBatches:typeof prev.plannedBatches==='number'?prev.plannedBatches:0};});return next;});
+ const estimate=(r,size)=>{if(typeof r.needed!=='number'||!(size>0))return r.batchesNeeded;if(size===r.batchSize)return r.batchesNeeded;const exact=r.needed/size;const roundsUp=typeof r.batchesNeeded==='number'&&r.batchSize>0&&r.batchesNeeded===Math.ceil(r.needed/r.batchSize);return roundsUp?Math.ceil(exact):exact;};
  return <section className="panel plan-editor"><h3>Plan this day’s batches</h3><p className="help">Each flavor shows what it needs, with its plan boxes right under it. Choose the batch size and number of batches for {data.planDate}. These are planning choices. Confirm the actual batch size when you record a completed bake.</p>
+ {crackers.length>0&&<div className="size-pick" role="group" aria-label="Batch size for every cracker flavor"><span>Batch size for this bake</span><div>{[[32,'Small'],[40,'Just me'],[50,'Two of us']].map(([n,label])=><button type="button" key={n} className={'size-btn'+(chosen===n?' on':'')} aria-pressed={chosen===n} disabled={saving} onClick={()=>pickSize(n)}><strong>{n}</strong><small>{label}</small></button>)}</div><p className="help">Sets every cracker flavor. You can still change one flavor below. Tap Save plan to keep it.</p></div>}
  <fieldset disabled={saving} style={{border:0,padding:0}}>{data.plan.map(r=>{
   const e=edits[r.flavor],value=e||{batchSize:r.batchSize,plannedBatches:r.plannedBatches};
   const change=(key,v)=>setEdits(old=>({...old,[r.flavor]:{...(old[r.flavor]||{batchSize:r.batchSize,plannedBatches:r.plannedBatches,expected:[r.batchSize,r.plannedBatches]}),[key]:v===''?'':Number(v)}}));
   return <article className="plan-card" key={r.flavor}>
   <div className="plan-name"><h3>{r.flavor}</h3>{typeof r.needed==='number'&&r.needed>0&&<span className="badge b-pend">More needed</span>}</div>
-  <div className="plan-numbers"><Figure label="Customers waiting" value={r.waiting}/><Figure label="In stock" value={r.stockEquivalent}/><Figure label="Still to bake" value={r.needed}/><Figure label="Batches estimated" value={r.batchesNeeded}/></div>
+  <div className="plan-numbers"><Figure label="Customers waiting" value={r.waiting}/><Figure label="In stock" value={r.stockEquivalent}/><Figure label="Still to bake" value={r.needed}/><Figure label="Batches estimated" value={estimate(r,value.batchSize)}/></div>
   <div className="planning-row"><label>Batch size<input aria-label={r.flavor+' planning batch size'} type="number" inputMode="decimal" min="0.01" step="any" value={value.batchSize??''} onChange={ev=>change('batchSize',ev.target.value)}/></label><label>Planned batches<input aria-label={r.flavor+' planned batches'} type="number" inputMode="decimal" min="0" step="any" value={value.plannedBatches??''} onChange={ev=>change('plannedBatches',ev.target.value)}/></label></div>
   <details><summary>Package quantities and plan details</summary><div className="package-details"><p>Stock: regular / single {displayNumber(r.stock.s45)} · 15 oz {displayNumber(r.stock.s15)} · 45 oz {displayNumber(r.stock.s450)}</p><p>Waiting: regular / single {displayNumber(r.demand.s45)} · 15 oz {displayNumber(r.demand.s15)} · 45 oz {displayNumber(r.demand.s450)} · 2 oz {displayNumber(r.demand.s2)}</p><p>Plan’s batch size: {displayNumber(r.batchSize)} · Planned batches: {displayNumber(r.plannedBatches)} · Planned output: {displayNumber(r.plannedOutput)}</p><p>{r.demandStatus}</p>{(r.packageStock||[]).map(p=><p key={p.itemId}>{p.label}: stock {displayNumber(p.stock)} · waiting {displayNumber(p.demand)}</p>)}</div></details>
   {r.stockStatus&&<p className="notice">{r.stockStatus}</p>}
@@ -353,6 +361,15 @@ body .planning-row{display:grid;grid-template-columns:minmax(140px,2fr) 1fr 1fr;
 body .planning-row label{display:flex;flex-direction:column;gap:6px;font-size:14px}
 body .planning-row input{width:100%;min-height:48px;padding:10px;border:1px solid var(--bdr2);border-radius:8px;font:inherit;background:var(--surf);color:var(--tx)}
 body .plan-editor .sub-btn{margin-top:16px}
+.size-pick{border:1px solid var(--bdr2);border-radius:12px;background:var(--surf);padding:14px 16px;margin-bottom:12px}
+.size-pick>span{display:block;font-weight:600;margin-bottom:10px}
+.size-pick>div{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+.size-btn{display:flex;flex-direction:column;align-items:center;gap:2px;min-height:60px;border:1px solid var(--bdr2);border-radius:10px;background:var(--surf);color:var(--tx);font:inherit;cursor:pointer;padding:8px}
+.size-btn strong{font-size:22px}
+.size-btn small{font-size:13px;color:var(--mu)}
+.size-btn.on{border:2px solid var(--gn);background:#EAF3DE}
+.size-btn.on small{color:var(--gn)}
+.sos-time{font-size:16px}
 .plan-card .planning-row{grid-template-columns:1fr 1fr;border-bottom:0;padding:4px 0 8px}
 @media(max-width:539px){body .planning-row{grid-template-columns:1fr 1fr}body .planning-row strong{grid-column:1/-1}}
 /* Additive sizing/layout only: bake arithmetic and bulk controls are unchanged. */
