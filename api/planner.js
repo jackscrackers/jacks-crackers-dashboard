@@ -24,7 +24,21 @@ export default async function handler(req, res) {
 
   if (req.method === "POST") {
     if (!helper) return res.status(200).json({ success: false, notSetUp: true });
-    const { id, title } = req.body || {};
+    const body = req.body || {};
+    if (body.moveEvent !== undefined) {
+      const id = body.moveEvent, days = Number(body.days);
+      if (typeof id !== "string" || !/^[A-Za-z0-9_]+$/.test(id) || !Number.isInteger(days) || days === 0 || Math.abs(days) > 62) {
+        return res.status(400).json({ success: false, error: "That move can't be saved." });
+      }
+      try {
+        const out = await askHelper(helper, { want: "moveEvent", id, days: String(days) });
+        return res.status(200).json(out && out.success ? out : { success: false, error: "The Events calendar didn't take that move." });
+      } catch (e) {
+        console.error("Planner event move failed:", e && e.message);
+        return res.status(200).json({ success: false, error: "The Events calendar couldn't be reached. Nothing was changed." });
+      }
+    }
+    const { id, title } = body;
     if (typeof id !== "string" || !/^[A-Za-z0-9_]+$/.test(id) || typeof title !== "string" || !ALLOWED.test(title.trim())) {
       return res.status(400).json({ success: false, error: "That change can't be saved." });
     }

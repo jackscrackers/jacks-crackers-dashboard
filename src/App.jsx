@@ -217,12 +217,12 @@ function SuggestionSheet({night,s,busy,onAccept,onChange,onSkip,onClose}){
  <p className="t-muted">Accept saves it to Bake Days. Skip leaves this night open with no suggestion.</p>
  </div></div>;
 }
-// A bake night on the Planning calendar. A planned (green) bake can be pressed and held,
-// then slid onto an open night; a short tap opens the night as before.
-function NightChip({n,kd,view,canDrag,onTap,dragApi,suggestion}){
- const ref=useRef(null),st=useRef({}),api=useRef(dragApi);api.current=dragApi;
- useEffect(()=>{const el=ref.current;if(!el||!canDrag)return;const s=st.current;
- const begin=(x,y)=>{s.dragging=true;api.current.start(n,x,y);};
+// Press and hold (or drag with a mouse) to pick something up on the Planning calendar.
+// A short tap still opens it. api.current.start/move/end get the item and finger position.
+function useHoldDrag(ref,enabled,payload,dragApi){
+ const st=useRef({}),api=useRef(dragApi),pay=useRef(payload);api.current=dragApi;pay.current=payload;
+ useEffect(()=>{const el=ref.current;if(!el||!enabled)return;const s=st.current;
+ const begin=(x,y)=>{s.dragging=true;api.current.start(pay.current,x,y);};
  const finish=(x,y)=>{s.dragging=false;s.endedAt=Date.now();api.current.end(x,y);};
  const tStart=e=>{const t=e.touches[0];s.sx=t.clientX;s.sy=t.clientY;s.dragging=false;clearTimeout(s.timer);s.timer=setTimeout(()=>{begin(s.sx,s.sy);try{navigator.vibrate&&navigator.vibrate(10);}catch(e){}},350);};
  const tMove=e=>{const t=e.touches[0];if(s.dragging){e.preventDefault();api.current.move(t.clientX,t.clientY);}else if(Math.abs(t.clientX-s.sx)>8||Math.abs(t.clientY-s.sy)>8)clearTimeout(s.timer);};
@@ -233,8 +233,18 @@ function NightChip({n,kd,view,canDrag,onTap,dragApi,suggestion}){
  const mDown=e=>{if(e.button!==0)return;s.down=true;s.sx=e.clientX;s.sy=e.clientY;s.dragging=false;window.addEventListener('mousemove',mMove);window.addEventListener('mouseup',mUp);};
  el.addEventListener('touchstart',tStart,{passive:true});el.addEventListener('touchmove',tMove,{passive:false});el.addEventListener('touchend',tEnd,{passive:false});el.addEventListener('touchcancel',tCancel);el.addEventListener('mousedown',mDown);
  return()=>{clearTimeout(s.timer);el.removeEventListener('touchstart',tStart);el.removeEventListener('touchmove',tMove);el.removeEventListener('touchend',tEnd);el.removeEventListener('touchcancel',tCancel);el.removeEventListener('mousedown',mDown);window.removeEventListener('mousemove',mMove);window.removeEventListener('mouseup',mUp);};
- },[n,canDrag]);
- return <button ref={ref} className={'pl-night pl-'+kd.kind+(canDrag?' pl-drag':'')+(suggestion?' pl-suggest':'')} onClick={()=>{if(Date.now()-(st.current.endedAt||0)<600)return;onTap(n);}}>{suggestion&&<em>Suggested</em>}<span>{kd.kind==='nobake'?'No bake':kd.kind==='planned'?kd.flavor:suggestion?suggestion.flavor:'Open night'}</span>{view!=='month'&&n.start&&<small>{n.start}</small>}</button>;
+ },[ref,enabled]);
+ return ()=>Date.now()-(st.current.endedAt||0)<600;
+}
+// A bake night on the Planning calendar. A planned (green) bake can be picked up and slid onto an open night.
+function NightChip({n,kd,view,canDrag,onTap,dragApi,suggestion}){
+ const ref=useRef(null);const justDragged=useHoldDrag(ref,canDrag,{type:'night',item:n},dragApi);
+ return <button ref={ref} className={'pl-night pl-'+kd.kind+(canDrag?' pl-drag':'')+(suggestion?' pl-suggest':'')} onClick={()=>{if(justDragged())return;onTap(n);}}>{suggestion&&<em>Suggested</em>}<span>{kd.kind==='nobake'?'No bake':kd.kind==='planned'?kd.flavor:suggestion?suggestion.flavor:'Open night'}</span>{view!=='month'&&n.start&&<small>{n.start}</small>}</button>;
+}
+// A market or event. It can be picked up and slid onto any other day; it keeps its time of day.
+function EventChip({e,day,view,canDrag,dragApi}){
+ const ref=useRef(null);useHoldDrag(ref,canDrag,{type:'event',item:e,from:day},dragApi);
+ return <div ref={ref} className={'pl-event'+(canDrag?' pl-drag':'')} title={e.title}><span>{e.title}</span>{view!=='month'&&e.start&&<small>{e.start}–{e.end}</small>}</div>;
 }
 function PlanningView({workspace}){
  const todayKey=nyKey(new Date());
@@ -258,8 +268,13 @@ function PlanningView({workspace}){
   if(!await saveTitle(to.id,from.title)){setSaved('That move didn’t save. Nothing was changed.');setBusy(false);return;}
   if(!await saveTitle(from.id,'Bake')){setSaved(`${flavor} is now on both ${dayName(to)} and ${dayName(from)}. Tap ${dayName(from)} and choose Clear flavor.`);setBusy(false);return;}
   setSaved(`Moved ${flavor} from ${dayName(from)} to ${dayName(to)}.`);setUndo({from:to.id,to:from.id});setBusy(false);};
- const dropAt=(x,y)=>{if(x===null)return null;const el=document.elementFromPoint(x,y);const t=el&&el.closest('[data-drop-id]');return t?t.getAttribute('data-drop-id'):null;};
- const dragApi={start:(n,x,y)=>{dragRef.current={night:n};setDrag({night:n,x,y,over:null});},move:(x,y)=>{const over=dropAt(x,y);setDrag(d=>d&&{...d,x,y,over});},end:(x,y)=>{const d=dragRef.current;dragRef.current=null;setDrag(null);const target=dropAt(x,y);if(d&&target&&target!==d.night.id)moveBake(d.night.id,target);}};
+ const dropAt=(x,y,type)=>{if(x===null)return null;const el=document.elementFromPoint(x,y);const attr=type==='event'?'data-drop-day':'data-drop-id';const t=el&&el.closest('['+attr+']');return t?t.getAttribute(attr):null;};
+ const dragApi={start:(p,x,y)=>{dragRef.current=p;setDrag({...p,x,y,over:null});},move:(x,y)=>{const p=dragRef.current;const over=p?dropAt(x,y,p.type):null;setDrag(d=>d&&{...d,x,y,over});},end:(x,y)=>{const p=dragRef.current;dragRef.current=null;setDrag(null);if(!p)return;const target=dropAt(x,y,p.type);if(!target)return;if(p.type==='night'&&target!==p.item.id)moveBake(p.item.id,target);if(p.type==='event'&&target!==p.from)moveEvent(p.item,p.from,target);}};
+ // Move one market or event (just that one date, if it repeats) by whole days, keeping its time.
+ const moveEvent=async(ev,fromDay,toDay,isUndo)=>{const days=Math.round((keyDate(toDay)-keyDate(fromDay))/864e5);if(!days)return;setBusy(true);setSaved('');setUndo(null);
+  let ok=false;try{const r=await fetch('/api/planner',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({moveEvent:ev.id,days})}).then(r=>r.json());ok=!!r.success;}catch(e){}
+  setBusy(false);if(!ok){setSaved(`${ev.title} didn’t move. Nothing was changed.`);return;}
+  load();setSaved(`Moved ${ev.title} from ${fmtKey(fromDay,{weekday:'short',month:'short',day:'numeric'})} to ${fmtKey(toDay,{weekday:'short',month:'short',day:'numeric'})}.`);setUndo({event:ev,from:toDay,to:fromDay});};
  const canDrag=!!data?.live&&!busy&&view!=='day';
  const plan=workspace?.data?.plan?.filter(r=>shown(workspace.data,r.flavor));
  const suggestions=data?.live&&plan?suggestBakes(nights,events,plan,todayKey,skips):{};
@@ -275,16 +290,16 @@ function PlanningView({workspace}){
  </div>
  <p className="pl-range">{label}</p>
  {busy&&<p className="pl-saved" role="status">Moving the bake…</p>}
- {!busy&&saved&&<p className="pl-saved" role="status">{saved}{undo&&<button className="pl-undo" onClick={()=>moveBake(undo.from,undo.to)}>Undo</button>}</p>}
+ {!busy&&saved&&<p className="pl-saved" role="status">{saved}{undo&&<button className="pl-undo" onClick={()=>undo.event?moveEvent(undo.event,undo.from,undo.to):moveBake(undo.from,undo.to)}>Undo</button>}</p>}
  {state==='ok'&&!data.live&&<p className="pl-note pl-note-dark">{data.helperTrouble?'Market days and saving couldn’t be reached just now, so this shows Bake Days only.':'This shows Bake Days only. Market days and saving switch on after a one-time setup.'}</p>}
  {state==='notset'&&<section className="t-card"><p className="t-muted">Bake Days isn’t set up for this copy of the app.</p></section>}
  {state==='error'&&<section className="t-card"><p className="t-muted">Your calendars couldn’t be read right now. Try again in a minute.</p></section>}
  {(state==='ok'||(state==='loading'&&data))&&<div className={'pl-grid pl-'+view+(state==='loading'?' pl-loading':'')}>
  {view==='month'&&['Sun','Mon','Tue','Wed','Thu','Fri','Sat'].map(d=><div className="pl-dow" key={d}>{d}</div>)}
- {range.days.map(k=>{const {nights:ns,events:es}=onDay(k);const other=view==='month'&&k.slice(0,7)!==month;const blocked=es.length>0;const openNight=ns.find(n=>nightKind(n).kind==='open');const dropId=drag&&openNight?openNight.id:null;
- return <div key={k} data-drop-id={dropId||undefined} className={'pl-day'+(k===todayKey?' pl-today':'')+(other?' pl-other':'')+(blocked?' pl-blocked':'')+(dropId?' pl-target':'')+(dropId&&drag.over===dropId?' pl-over':'')}>
+ {range.days.map(k=>{const {nights:ns,events:es}=onDay(k);const other=view==='month'&&k.slice(0,7)!==month;const blocked=es.length>0;const openNight=ns.find(n=>nightKind(n).kind==='open');const dropId=drag&&drag.type==='night'&&openNight?openNight.id:null;const dropDay=drag&&drag.type==='event'&&k!==drag.from?k:null;const target=dropId||dropDay;
+ return <div key={k} data-drop-id={dropId||undefined} data-drop-day={dropDay||undefined} className={'pl-day'+(k===todayKey?' pl-today':'')+(other?' pl-other':'')+(blocked?' pl-blocked':'')+(target?' pl-target':'')+(target&&drag.over===target?' pl-over':'')}>
  <div className="pl-date">{view==='month'?<strong>{Number(k.slice(8))}</strong>:<><strong>{fmtKey(k,{weekday:'short'})}</strong> <span>{fmtKey(k,{month:'short',day:'numeric'})}</span></>}</div>
- {es.map((e,i)=><div className="pl-event" key={'e'+i} title={e.title}><span>{e.title}</span>{view!=='month'&&e.start&&<small>{e.start}–{e.end}</small>}</div>)}
+ {es.map((e,i)=><EventChip key={(e.id||'e'+i)+k} e={e} day={k} view={view} canDrag={canDrag&&!!e.id} dragApi={dragApi}/>)}
  {ns.map((n,i)=>{const kd=nightKind(n);return <NightChip key={n.id||'n'+i} n={n} kd={kd} view={view} canDrag={canDrag&&!!n.id&&kd.kind==='planned'} onTap={tapNight} dragApi={dragApi} suggestion={suggestions[n.id]}/>;})}
  {view!=='month'&&!ns.length&&!es.length&&<p className="pl-empty">Nothing planned</p>}
  </div>;})}
@@ -293,8 +308,8 @@ function PlanningView({workspace}){
  <p className="pl-key"><span className="pl-k pl-planned">Bake planned</span><span className="pl-k pl-open">Open night</span>{showHidden&&<span className="pl-k pl-nobake">No bake</span>}<span className="pl-k pl-ev">Market or event</span></p>
  {skips.length>0&&<button className="pl-hidden" onClick={()=>{setSkips([]);try{localStorage.removeItem(SKIP_KEY);}catch(e){}}}>Bring back skipped suggestions</button>}
  {state==='ok'&&(hiddenCount>0||showHidden)&&<button className="pl-hidden" onClick={()=>setShowHidden(v=>!v)}>{showHidden?'Hide No bake nights':`Show hidden nights (${hiddenCount})`}</button>}
- {canDrag&&nights.some(n=>nightKind(n).kind==='planned')&&<p className="pl-tip">To move a bake, press and hold it, then slide it onto an open night.</p>}
- {drag&&<div className="pl-ghost" style={{left:drag.x,top:drag.y}}>{nightKind(drag.night).flavor}</div>}
+ {canDrag&&(nights.some(n=>nightKind(n).kind==='planned')||events.length>0)&&<p className="pl-tip">To move a bake, press and hold it, then slide it onto an open night. Markets and events can be slid onto any day and keep their time.</p>}
+ {drag&&<div className={'pl-ghost'+(drag.type==='event'?' pl-ghost-ev':'')} style={{left:drag.x,top:drag.y}}>{drag.type==='event'?drag.item.title:nightKind(drag.item).flavor}</div>}
  {Object.keys(suggestions).length>0&&<p className="pl-tip">Grey boxes are suggested bakes from What needs baking. Tap one to Accept, Change or Skip. Nothing is saved until you choose.</p>}
  {offer&&suggestions[offer.id]&&<SuggestionSheet night={offer} s={suggestions[offer.id]} busy={busy} onAccept={()=>acceptOffer(offer)} onChange={()=>{setPreset(suggestions[offer.id].flavor);setOpen(offer);setOffer(null);}} onSkip={()=>skipNight(offer.id)} onClose={()=>setOffer(null)}/>}
  {open&&<NightEditor night={open} preset={preset} live={!!data?.live} onClose={()=>{setOpen(null);setPreset('');}} onSaved={(id,t)=>{setPreset('');onSaved(id,t);}}/>}
@@ -653,6 +668,7 @@ body .ab-lbl{font-size:14px}body .chip-lbl{color:var(--tx)}
 .pl-undo{margin-left:10px;background:#fff;color:#3B6D11;border:1px solid #3B6D11;border-radius:999px;padding:2px 12px;font-weight:700;font-size:14px;cursor:pointer;min-height:0!important}
 .pl-suggest{background:#f1f0ec;color:#55554f;border:2px dashed #9a9a94}
 .pl-night em{font-style:normal;font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:0.5px;color:#7a7a74}
+.pl-ghost-ev{background:#e8a33d;color:#3d2600}
 .pl-sheet{position:fixed;inset:0;background:rgba(0,0,0,0.45);display:flex;align-items:flex-end;justify-content:center;z-index:50;padding:12px}
 .pl-sheet-box{background:#faf9f6;color:#262626;border-radius:16px;padding:16px;width:100%;max-width:520px;display:grid;gap:10px;max-height:90svh;overflow:auto}
 .pl-x{background:none;border:0;font-size:20px;cursor:pointer;color:#262626;min-height:0!important}
