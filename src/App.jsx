@@ -107,7 +107,7 @@ function RecentBakes({workspace,standalone=false}){
  </section>;
 }
 function greeting(){const h=Number(new Intl.DateTimeFormat('en-US',{timeZone:'America/New_York',hour:'numeric',hourCycle:'h23'}).format(new Date()));return h<12?'Good morning, Kevin':h<17?'Good afternoon, Kevin':'Good evening, Kevin';}
-function BakeWeek(){
+function BakeWeek({onView}){
  const [week,setWeek]=useState(null),[state,setState]=useState('loading');
  const load=useCallback(()=>{fetch('/api/week').then(r=>r.json()).then(r=>{if(r.success){setWeek(r);setState('ok');}else setState(r.notSetUp?'notset':'error');}).catch(()=>setState('error'));},[]);
  useEffect(()=>{load();const visible=()=>{if(document.visibilityState==='visible')load();};document.addEventListener('visibilitychange',visible);return()=>document.removeEventListener('visibilitychange',visible);},[load]);
@@ -118,6 +118,7 @@ function BakeWeek(){
  {state==='error'&&<p className="t-muted">Bake Days couldn't be read right now. The rest of Today still works.</p>}
  {state==='ok'&&!rows.length&&<p className="t-muted">No bake nights on Bake Days this week.</p>}
  {rows.map(r=><div className={'t-row'+(r.isToday?' t-today':'')} key={r.key}><strong className="t-day">{r.isToday?'Tonight':r.day}</strong><span className="t-main">{r.noBake?'No bake':(r.flavor||'Flavor not set yet')}</span><span className="t-side">{r.start?r.start+(r.end?'–'+r.end:''):''}</span></div>)}
+ {onView&&<button className="t-link" onClick={()=>onView('planning')}>Plan bakes ›</button>}
  </section>;
 }
 function TodayView({workspace,onKitchen,onView}){
@@ -129,7 +130,7 @@ function TodayView({workspace,onKitchen,onView}){
  const lastStatus=s=>s==='POSTED'?'Reached SOS':s==='ATTENTION'?'Needs attention':s==='LEGACY'?'Earlier bake':'Waiting for SOS';
  return <div className="today">
  <h2 className="t-hello">{greeting()}</h2>
- <BakeWeek/>
+ <BakeWeek onView={onView}/>
  <div className="t-pair">
  <section className="t-card"><div className="t-head"><h3>Recent orders</h3></div>{orderError&&<p className="t-muted">{orderError}</p>}{!orders&&!orderError&&<p className="t-muted">Loading orders…</p>}{orders?.length===0&&<p className="t-muted">No orders to show.</p>}{orders?.slice(0,3).map((o,i)=><div className="t-row" key={`${o.id}:${i}`}><span className="t-main">{o.customer}</span><span className="t-side">{o.status}</span></div>)}<button className="t-link" onClick={()=>onView('orders')}>All orders ›</button></section>
  <section className="t-card"><div className="t-head"><h3>To reply to</h3></div><p className="t-muted">Shop emails waiting on your answer will show here once email reading is added.</p></section>
