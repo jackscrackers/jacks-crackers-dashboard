@@ -2,6 +2,9 @@
 // (its private address is kept in Vercel as PLANNER_URL). Saving adds one order, marked
 // Waiting, to the "Shop Book Orders" tab of the order sheet. The bake script's
 // "Shop Book Orders" job sends Waiting orders to SOS. Prices are worked out by the helper.
+// New shop: an order can carry a shop that isn't in SOS yet (name, address, email, phone); the
+// bake script adds it to SOS with the order. On a test copy (Vercel preview) every order is saved
+// as a practice order (number SB-PRACTICE-…), which is never sent to SOS.
 
 async function askHelper(address, params) {
   const reply = await fetch(`${address}?${new URLSearchParams(params)}`, { redirect: "follow" });
@@ -10,6 +13,17 @@ async function askHelper(address, params) {
 }
 
 const ID = /^SB-[A-Za-z0-9-]{6,40}$/;
+const PRACTICE = process.env.VERCEL_ENV === "preview";
+const oneLine = (v, max) => (typeof v === "string" ? v.replace(/\s+/g, " ").trim().slice(0, max) : "");
+function cleanNewShop(n) {
+  if (n === undefined || n === null) return null;
+  if (typeof n !== "object") return false;
+  const o = { name: oneLine(n.name, 80), street: oneLine(n.street, 100), town: oneLine(n.town, 60), state: oneLine(n.state, 30),
+    zip: oneLine(n.zip, 12), email: oneLine(n.email, 100), phone: oneLine(n.phone, 30) };
+  if (o.name.length < 2 || !o.street || !o.town || !o.state || !o.zip) return false;
+  if (o.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(o.email)) return false;
+  return o;
+}
 
 export default async function handler(req, res) {
   res.setHeader("Cache-Control", "no-store");
@@ -26,8 +40,15 @@ export default async function handler(req, res) {
     if (!ID.test(String(body.id || "")) || !shop || shop.length > 120 || !clean.length || clean.length !== lines.length || clean.length > 60) {
       return res.status(400).json({ success: false, error: "That order can't be saved. Check the quantities and try again." });
     }
+    const newShop = cleanNewShop(body.newShop);
+    if (newShop === false || (newShop && newShop.name !== oneLine(shop, 80))) {
+      return res.status(400).json({ success: false, error: "The new shop needs its name and full address. Nothing was saved." });
+    }
+    const id = PRACTICE ? String(body.id).replace(/^SB-(PRACTICE-)?/, "SB-PRACTICE-") : String(body.id);
     try {
-      const out = await askHelper(helper, { want: "addOrder", id: body.id, shop, note, lines: JSON.stringify(clean) });
+      const ask = { want: "addOrder", id, shop, note, lines: JSON.stringify(clean) };
+      if (newShop) ask.newShop = JSON.stringify(newShop);
+      const out = await askHelper(helper, ask);
       return res.status(200).json(out && out.success ? out : { success: false, error: (out && out.error) || "The order wasn't saved." });
     } catch (e) {
       console.error("Take an order save failed:", e && e.message);
@@ -44,12 +65,14 @@ export default async function handler(req, res) {
     if (want === "prices") {
       const shop = String((req.query || {}).shop || "").trim();
       if (!shop || shop.length > 120) return res.status(400).json({ success: false, error: "Pick a shop first." });
-      const out = await askHelper(helper, { want: "shopPrices", shop });
+      const ask = { want: "shopPrices", shop };
+      if (String((req.query || {}).new || "") === "1") ask.newShop = "1";
+      const out = await askHelper(helper, ask);
       return res.status(200).json(out && out.success ? out : { success: false, error: (out && out.error) || "Prices couldn't be read right now." });
     }
     if (want === "list") {
       const out = await askHelper(helper, { want: "bookOrders" });
-      return res.status(200).json(out && out.success ? out : { success: false, error: "Saved orders couldn't be read right now." });
+      return res.status(200).json(out && out.success ? { ...out, practice: PRACTICE } : { success: false, error: "Saved orders couldn't be read right now." });
     }
     return res.status(400).json({ success: false, error: "Unknown request" });
   } catch (e) {

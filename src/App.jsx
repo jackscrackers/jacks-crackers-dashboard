@@ -173,31 +173,46 @@ const newOrderId=()=>'SB-'+new Date().toISOString().slice(0,10).replace(/-/g,'')
 const priceText=p=>'$'+(Math.round(p*100)/100).toFixed(2);
 const takenText=t=>{const m=String(t||'').match(/^(\d{4}-\d{2}-\d{2})[ T](\d{1,2}):(\d{2})/);if(!m)return t||'';const h=Number(m[2]);return shortDate(m[1]).replace(/, \d{4}$/,'')+', '+((h%12)||12)+':'+m[3]+(h<12?' AM':' PM');};
 function BookStatus({o}){
+ if(o.status==='Practice')return <span className="t-pill">Practice</span>;
  if(o.status==='In SOS')return <span className="t-pill t-ok">In SOS{o.sosNumber?' · '+o.sosNumber:''}</span>;
  if(o.status==='Problem')return <span className="t-pill to-bad">Problem</span>;
  if(o.status==='Sending')return <span className="t-pill">Sending</span>;
  return <span className="t-pill">Waiting to go to SOS</span>;
 }
+const NS_BLANK={name:'',street:'',town:'',state:'NH',zip:'',email:'',phone:''};
+const shopKey=s=>String(s||'').toLowerCase().replace(/&/g,' and ').replace(/[^a-z0-9]+/g,' ').trim();
+const nsAddress=n=>[n.street,n.town,(n.state+' '+n.zip).trim()].filter(Boolean).join(', ');
 function TakeOrderView(){
  const [shops,setShops]=useState(null),[shopErr,setShopErr]=useState(''),[find,setFind]=useState('');
  const [shop,setShop]=useState(null),[menu,setMenu]=useState(null),[menuErr,setMenuErr]=useState('');
  const [qty,setQty]=useState({}),[note,setNote]=useState(''),[more,setMore]=useState(false);
  const [saving,setSaving]=useState(false),[saveErr,setSaveErr]=useState(''),[saved,setSaved]=useState(null);
- const [book,setBook]=useState(null),[bookErr,setBookErr]=useState('');
+ const [book,setBook]=useState(null),[bookErr,setBookErr]=useState(''),[practice,setPractice]=useState(false);
+ const [newForm,setNewForm]=useState(null),[formErr,setFormErr]=useState(null),[newShop,setNewShop]=useState(null);
  const orderId=useRef(newOrderId());
- const loadBook=useCallback(()=>{fetch('/api/takeorder?want=list').then(r=>r.json()).then(r=>{if(r.success){setBook((r.orders||[]).filter(o=>o.status!=='Practice'));setBookErr('');}else setBookErr(r.notSetUp?'':'Saved orders couldn’t be read right now.');}).catch(()=>setBookErr('Saved orders couldn’t be read right now.'));},[]);
+ const loadBook=useCallback(()=>{fetch('/api/takeorder?want=list').then(r=>r.json()).then(r=>{if(r.success){setPractice(!!r.practice);setBook((r.orders||[]).filter(o=>r.practice||o.status!=='Practice'));setBookErr('');}else setBookErr(r.notSetUp?'':'Saved orders couldn’t be read right now.');}).catch(()=>setBookErr('Saved orders couldn’t be read right now.'));},[]);
  useEffect(()=>{fetch('/api/takeorder?want=shops').then(r=>r.json()).then(r=>{if(r.success)setShops(r.shops||[]);else setShopErr(r.notSetUp?'Take an order isn’t set up yet.':'Your shops couldn’t be read right now. Try again in a minute.');}).catch(()=>setShopErr('Your shops couldn’t be read right now. Try again in a minute.'));loadBook();},[loadBook]);
- function pick(name){setShop(name);setMenu(null);setMenuErr('');setQty({});setNote('');setMore(false);setSaveErr('');setSaved(null);orderId.current=newOrderId();window.scrollTo(0,0);
-  fetch('/api/takeorder?want=prices&shop='+encodeURIComponent(name)).then(r=>r.json()).then(r=>{if(r.success)setMenu(r.items||[]);else setMenuErr(r.error||'Prices couldn’t be read right now.');}).catch(()=>setMenuErr('Prices couldn’t be read right now.'));}
+ function pick(name,details){setShop(name);setNewShop(details||null);setMenu(null);setMenuErr('');setQty({});setNote('');setMore(false);setSaveErr('');setSaved(null);orderId.current=newOrderId();window.scrollTo(0,0);
+  fetch('/api/takeorder?want=prices&shop='+encodeURIComponent(name)+(details?'&new=1':'')).then(r=>r.json()).then(r=>{if(r.success)setMenu(r.items||[]);else setMenuErr(r.error||'Prices couldn’t be read right now.');}).catch(()=>setMenuErr('Prices couldn’t be read right now.'));}
  const sizes=(menu||[]).flatMap(f=>f.sizes.map(s=>({...s,flavor:f.flavor})));
  const chosen=sizes.filter(s=>(qty[s.itemId]||0)>0);
  const total=Math.round(chosen.reduce((t,s)=>t+Math.round(qty[s.itemId]*s.price*100)/100,0)*100)/100;
  const bump=(s,d)=>setQty(q=>({...q,[s.itemId]:Math.max(0,(q[s.itemId]||0)+d)}));
  const type=(s,v)=>{const n=v===''?0:Math.floor(Number(v));if(Number.isFinite(n)&&n>=0&&n<=5000)setQty(q=>({...q,[s.itemId]:n}));};
+ function startNew(){setNewForm({...NS_BLANK,name:find.trim().slice(0,80)});setFormErr(null);setSaved(null);window.scrollTo(0,0);}
+ function formNext(){
+  const f=Object.fromEntries(Object.entries(newForm).map(([k,v])=>[k,String(v).replace(/\s+/g,' ').trim()]));
+  if(f.name.length<2)return setFormErr({text:'Type the shop’s name.'});
+  const same=(shops||[]).find(x=>shopKey(x.name)===shopKey(f.name));
+  if(same)return setFormErr({text:same.name+' is already in your list.',use:same.name});
+  if(!f.street||!f.town||!f.state||!f.zip)return setFormErr({text:'Fill in the street, town, state and ZIP.'});
+  if(f.email&&!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(f.email))return setFormErr({text:'That email address doesn’t look right.'});
+  setNewForm(null);setFormErr(null);pick(f.name,f);
+ }
  async function save(){
   if(!chosen.length||saving)return;setSaving(true);setSaveErr('');
-  try{const r=await fetch('/api/takeorder',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id:orderId.current,shop,note,lines:chosen.map(s=>({itemId:s.itemId,qty:qty[s.itemId]}))})}).then(r=>r.json());
-   if(r.success){setSaved({shop:r.shop||shop,total:r.total??total});setShop(null);setMenu(null);setQty({});setNote('');orderId.current=newOrderId();loadBook();window.scrollTo(0,0);}
+  try{const r=await fetch('/api/takeorder',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id:orderId.current,shop,note,newShop:newShop||undefined,lines:chosen.map(s=>({itemId:s.itemId,qty:qty[s.itemId]}))})}).then(r=>r.json());
+   if(r.success){setSaved({shop:r.shop||shop,total:r.total??total,isNew:!!newShop,practice:r.status==='Practice'});setShop(null);setNewShop(null);setFind('');setMenu(null);setQty({});setNote('');orderId.current=newOrderId();loadBook();window.scrollTo(0,0);}
    else setSaveErr(r.error||'The order wasn’t saved. Try again.');}
   catch(e){setSaveErr('The order wasn’t saved. Check the connection and try again.');}
   setSaving(false);
@@ -205,16 +220,32 @@ function TakeOrderView(){
  const bookList=<section className="t-card"><div className="t-head"><h3>Orders taken here</h3><button className="t-link" onClick={loadBook}>Refresh</button></div>
   {bookErr&&<p className="t-muted">{bookErr}</p>}{!book&&!bookErr&&<p className="t-muted">Loading…</p>}{book&&!book.length&&<p className="t-muted">No orders taken here yet.</p>}
   {book&&book.map(o=><div className="t-order" key={o.id}><div className="t-order-top"><strong>{o.shop}</strong><BookStatus o={o}/></div>
-   <div className="t-muted">{takenText(o.taken)} · {money(o.sosTotal??o.total)} · {o.lines.map(l=>l.qty+' '+l.label).join(' · ')}</div>
+   <div className="t-muted">{o.newShop?'New shop · ':''}{takenText(o.taken)} · {money(o.sosTotal??o.total)} · {o.lines.map(l=>l.qty+' '+l.label).join(' · ')}</div>
    {o.status==='Problem'&&o.message&&<p className="to-msg">{o.message}</p>}</div>)}</section>;
+ const testNote=practice&&<p className="to-test">Test copy: orders saved here are practice only. They never go to SOS.</p>;
+ if(!shop&&newForm){
+  const field=(k,label,props)=><label className="pl-label" key={k}>{label}<input className="to-field" value={newForm[k]} onChange={e=>setNewForm(f=>({...f,[k]:e.target.value}))} {...props}/></label>;
+  return <div className="today"><button className="t-back" onClick={()=>{setNewForm(null);setFormErr(null);}}>‹ Back to your shops</button>
+   <h2 className="t-hello">New shop</h2>{testNote}
+   <section className="t-card to-form"><p className="t-muted to-hint">For a shop that isn’t in SOS yet. It’s added to SOS along with its first order.</p>
+    {field('name','Shop name',{maxLength:80,autoComplete:'organization'})}
+    {field('street','Street address',{maxLength:100,autoComplete:'street-address'})}
+    <div className="to-row3">{field('town','Town',{maxLength:60,autoComplete:'address-level2'})}{field('state','State',{maxLength:30,autoComplete:'address-level1'})}{field('zip','ZIP',{maxLength:12,inputMode:'numeric',autoComplete:'postal-code'})}</div>
+    {field('email','Email (optional)',{maxLength:100,type:'email',autoComplete:'email'})}
+    {field('phone','Phone (optional)',{maxLength:30,type:'tel',autoComplete:'tel'})}
+    {formErr&&<p className="to-msg" role="alert">{formErr.text}{formErr.use&&<> <button className="t-link" onClick={()=>{const u=formErr.use;setNewForm(null);setFormErr(null);pick(u);}}>Use {formErr.use}</button></>}</p>}
+    <button className="t-gold to-next" onClick={formNext}>Next: pick crackers</button></section></div>;
+ }
  if(!shop){
   const q=find.trim().toLowerCase();
   const list=(shops||[]).filter(x=>!q||x.name.toLowerCase().includes(q)||(x.company||'').toLowerCase().includes(q)||(x.town||'').toLowerCase().includes(q));
   return <div className="today"><h2 className="t-hello">Take an order</h2>
-   {saved&&<p className="pl-saved">Saved the order for {saved.shop} ({money(saved.total)}). Its status below changes to In SOS once it’s sent.</p>}
+   {testNote}
+   {saved&&<p className="pl-saved">{saved.practice?<>Saved a practice order for {saved.shop} ({money(saved.total)}). It won’t go to SOS.</>:<>Saved the order for {saved.shop} ({money(saved.total)}). {saved.isNew?saved.shop+' is added to SOS when the order is sent. ':''}Its status below changes to In SOS once it’s sent.</>}</p>}
    {shopErr?<section className="t-card"><p className="t-muted">{shopErr}</p></section>:!shops?<section className="t-card"><p className="t-muted">Loading your shops…</p></section>:<>
    <input className="t-search" type="search" placeholder="Which shop? Type a name or town" value={find} onChange={e=>setFind(e.target.value)} aria-label="Find a shop or town"/>
-   <section className="t-card">{!list.length&&<p className="t-muted">No shops match that.</p>}{list.slice(0,q?60:25).map(x=><button className="t-shop" key={x.name} onClick={()=>pick(x.name)}><span className="t-shop-name"><strong>{x.name}</strong>{(x.town||x.state||x.company)&&<small>{[x.company,[x.town,x.state].filter(Boolean).join(', ')].filter(Boolean).join(' · ')}</small>}</span><span className="t-side">Last order<br/>{shortDate(x.last)}</span></button>)}
+   <button className="t-gold to-newbtn" onClick={startNew}>+ New shop</button>
+   <section className="t-card">{!list.length&&<p className="t-muted">No shops match that. <button className="t-link" onClick={startNew}>Add “{find.trim()}” as a new shop</button></p>}{list.slice(0,q?60:25).map(x=><button className="t-shop" key={x.name} onClick={()=>pick(x.name)}><span className="t-shop-name"><strong>{x.name}</strong>{(x.town||x.state||x.company)&&<small>{[x.company,[x.town,x.state].filter(Boolean).join(', ')].filter(Boolean).join(' · ')}</small>}</span><span className="t-side">Last order<br/>{shortDate(x.last)}</span></button>)}
    {!q&&list.length>25&&<p className="t-muted">Type to find the other {list.length-25} shops.</p>}</section></>}
    {bookList}</div>;
  }
@@ -227,15 +258,15 @@ function TakeOrderView(){
  const main=(menu||[]).filter(f=>ORDER_MAIN.includes(f.flavor)),others=(menu||[]).filter(f=>!ORDER_MAIN.includes(f.flavor));
  const otherOn=others.some(f=>f.sizes.some(s=>(qty[s.itemId]||0)>0));
  return <div className="today to-page">
-  <button className="t-back" onClick={()=>{if(!chosen.length||window.confirm('Leave this order without saving it?'))setShop(null);}}>‹ Pick another shop</button>
-  <h2 className="t-hello">{shop}</h2>
+  <button className="t-back" onClick={()=>{if(!chosen.length||window.confirm('Leave this order without saving it?')){setShop(null);setNewShop(null);}}}>‹ Pick another shop</button>
+  <h2 className="t-hello">{shop}</h2>{newShop&&<p className="to-sub">New shop · {nsAddress(newShop)}</p>}{testNote}
   {menuErr&&<section className="t-card"><p className="t-muted">{menuErr}</p></section>}
   {!menu&&!menuErr&&<section className="t-card"><p className="t-muted">Loading prices…</p></section>}
   {menu&&<>
    <section className="t-card"><p className="t-muted to-hint">Bags go up a case (6) at a time. Tap the number to type any amount.</p>{main.map(rows)}
     {others.length>0&&(more||otherOn?others.map(rows):<button className="t-link" onClick={()=>setMore(true)}>More flavors ({others.length})</button>)}</section>
    <section className="t-card"><label className="pl-label">Note for this order (optional)<textarea className="to-note" rows="2" maxLength="300" value={note} onChange={e=>setNote(e.target.value)} placeholder="Delivery day, who to ask for…"/></label>
-    <p className="t-muted to-hint">Prices are what this shop paid in SOS last time, or your wholesale list if they haven’t bought that size before.</p></section>
+    <p className="t-muted to-hint">{newShop?'This is a new shop, so prices are your wholesale list. It’s added to SOS along with this order.':'Prices are what this shop paid in SOS last time, or your wholesale list if they haven’t bought that size before.'}</p></section>
    <div className="to-bar">{saveErr&&<p className="pl-note pl-note-dark" role="alert">{saveErr}</p>}
     <div className="to-bar-row"><span><strong>{chosen.length?money(total):'Nothing added yet'}</strong>{chosen.length>0&&<small>{chosen.reduce((t,s)=>t+qty[s.itemId],0)} items</small>}</span>
     <button className="t-gold" disabled={!chosen.length||saving} onClick={save}>{saving?'Saving…':'Save order'}</button></div></div>
@@ -751,6 +782,13 @@ body .ab-lbl{font-size:14px}body .chip-lbl{color:var(--tx)}
 .to-bad{background:#FCEBEB;color:#A32D2D}
 .to-msg{background:#FCEBEB;color:#A32D2D;border-radius:8px;padding:8px 10px;font-size:14px;margin:6px 0 0}
 .to-hint{margin:0 0 6px}
+.to-test{background:#FAEEDA;color:#7a4b00;border-radius:10px;padding:10px 12px;font-size:15px;font-weight:600;margin:0 0 10px}
+.to-newbtn{margin:10px 0 0;width:100%}
+.to-form{display:grid;gap:12px}
+.to-field{width:100%;font:inherit;font-size:16px;padding:10px;border-radius:8px;border:1px solid rgba(0,0,0,0.2);font-weight:400;background:#fff;box-sizing:border-box}
+.to-row3{display:grid;grid-template-columns:2fr 1fr 1fr;gap:10px}
+.to-next{width:100%}
+.to-sub{color:rgba(255,255,255,0.9);margin:0 0 10px;font-size:15px}
 .to-flavor{display:grid;gap:6px;padding:10px 0;border-bottom:1px solid rgba(0,0,0,0.08)}
 .to-name{font-size:16px}
 .to-sizes{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:8px}
