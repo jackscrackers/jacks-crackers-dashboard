@@ -195,7 +195,7 @@ function NightEditor({night,live,onClose,onSaved,preset}){
 // Step 2: grey suggested bakes. Open nights from today on (not on a market or event day) get the cracker
 // flavors with the most still to bake in What needs baking, one batch a night. Within each Sun–Sat week
 // they follow Kevin's flavor order (his words, Dec 3): red wine first if it's needed, then white wine or
-// lavender, then the other flavors, then chocolates; buttermilk bacon, garlic herb and dill always last,
+// lavender, then the other flavors, then chocolates, Fire and Ranch; buttermilk bacon, garlic herb and dill always last,
 // because strong flavors stay on the silpats. Bakes already planned count against what is still needed
 // and against the order. Nothing is saved until Accept.
 const SKIP_KEY='jc-skipped-suggestions-v1';
@@ -205,11 +205,11 @@ const BATCH_CHOICES=[32,40,50],USUAL_BATCH=40,SIZE_KEY='jc-night-batch-sizes-v1'
 const readSizes=()=>{try{const v=JSON.parse(localStorage.getItem(SIZE_KEY)||'{}');return v&&typeof v==='object'&&!Array.isArray(v)?v:{};}catch(e){return {};}};
 function flavorStep(f){const t=(f||'').toLowerCase();
  if(/bacon|garlic|dill/.test(t))return 4;
- if(/chocolate/.test(t))return 3;
+ if(/chocolate/.test(t)||t==='fire'||t==='ranch')return 3; // Fire and Ranch go later too (his Dec 3 answer)
  if(t==='red wine')return 0;
  if(t==='white wine'||/lavender/.test(t))return 1;
  return 2;}
-const STEP_WHY=['Red wine goes first in the week.','White wine and lavender come early in the week.','','Chocolates come later in the week.','Buttermilk bacon, garlic herb and dill always go last in the week.'];
+const STEP_WHY=['Red wine goes first in the week.','White wine and lavender come early in the week.','','Chocolates, Fire and Ranch come later in the week.','Buttermilk bacon, garlic herb and dill always go last in the week.'];
 function suggestBakes(nights,events,plan,todayKey,skips,sizes){
  const need={},sizeOf=id=>(sizes&&sizes[id])||USUAL_BATCH;
  (plan||[]).forEach(r=>{if(SHORTBREAD.includes(r.flavor)||typeof r.needed!=='number')return;need[r.flavor]=r.needed;});
