@@ -168,6 +168,80 @@ function ShopsView(){
  <section className="t-card">{!list.length&&<p className="t-muted">No shops match that.</p>}{list.map(x=><button className="t-shop" key={x.name} onClick={()=>{setOpen(x.name);window.scrollTo(0,0);}}><span className="t-shop-name"><strong>{x.name}</strong>{(x.town||x.state)&&<small>{[x.town,x.state].filter(Boolean).join(', ')}</small>}</span><span className="t-side">Last order {shortDate(x.lastOrder)}<br/>{x.orderCount} {x.orderCount===1?'order':'orders'}</span></button>)}</section>
  </div>;
 }
+const ORDER_MAIN=['Red Wine','White Wine','Tomato Basil','Garlic Herb','Buttermilk Bacon','Lavender Rosemary','Cracked Pepper & Sage','Spicy Chocolate Mint','Chocolate Graham','Graham Crackers'];
+const newOrderId=()=>'SB-'+new Date().toISOString().slice(0,10).replace(/-/g,'')+'-'+Math.random().toString(36).slice(2,8);
+const priceText=p=>'$'+(Math.round(p*100)/100).toFixed(2);
+const takenText=t=>{const m=String(t||'').match(/^(\d{4}-\d{2}-\d{2})[ T](\d{1,2}):(\d{2})/);if(!m)return t||'';const h=Number(m[2]);return shortDate(m[1]).replace(/, \d{4}$/,'')+', '+((h%12)||12)+':'+m[3]+(h<12?' AM':' PM');};
+function BookStatus({o}){
+ if(o.status==='In SOS')return <span className="t-pill t-ok">In SOS{o.sosNumber?' · '+o.sosNumber:''}</span>;
+ if(o.status==='Problem')return <span className="t-pill to-bad">Problem</span>;
+ if(o.status==='Sending')return <span className="t-pill">Sending</span>;
+ return <span className="t-pill">Waiting to go to SOS</span>;
+}
+function TakeOrderView(){
+ const [shops,setShops]=useState(null),[shopErr,setShopErr]=useState(''),[find,setFind]=useState('');
+ const [shop,setShop]=useState(null),[menu,setMenu]=useState(null),[menuErr,setMenuErr]=useState('');
+ const [qty,setQty]=useState({}),[note,setNote]=useState(''),[more,setMore]=useState(false);
+ const [saving,setSaving]=useState(false),[saveErr,setSaveErr]=useState(''),[saved,setSaved]=useState(null);
+ const [book,setBook]=useState(null),[bookErr,setBookErr]=useState('');
+ const orderId=useRef(newOrderId());
+ const loadBook=useCallback(()=>{fetch('/api/takeorder?want=list').then(r=>r.json()).then(r=>{if(r.success){setBook(r.orders||[]);setBookErr('');}else setBookErr(r.notSetUp?'':'Saved orders couldn’t be read right now.');}).catch(()=>setBookErr('Saved orders couldn’t be read right now.'));},[]);
+ useEffect(()=>{fetch('/api/takeorder?want=shops').then(r=>r.json()).then(r=>{if(r.success)setShops(r.shops||[]);else setShopErr(r.notSetUp?'Take an order isn’t set up yet.':'Your shops couldn’t be read right now. Try again in a minute.');}).catch(()=>setShopErr('Your shops couldn’t be read right now. Try again in a minute.'));loadBook();},[loadBook]);
+ function pick(name){setShop(name);setMenu(null);setMenuErr('');setQty({});setNote('');setMore(false);setSaveErr('');setSaved(null);orderId.current=newOrderId();window.scrollTo(0,0);
+  fetch('/api/takeorder?want=prices&shop='+encodeURIComponent(name)).then(r=>r.json()).then(r=>{if(r.success)setMenu(r.items||[]);else setMenuErr(r.error||'Prices couldn’t be read right now.');}).catch(()=>setMenuErr('Prices couldn’t be read right now.'));}
+ const sizes=(menu||[]).flatMap(f=>f.sizes.map(s=>({...s,flavor:f.flavor})));
+ const chosen=sizes.filter(s=>(qty[s.itemId]||0)>0);
+ const total=Math.round(chosen.reduce((t,s)=>t+Math.round(qty[s.itemId]*s.price*100)/100,0)*100)/100;
+ const bump=(s,d)=>setQty(q=>({...q,[s.itemId]:Math.max(0,(q[s.itemId]||0)+d)}));
+ const type=(s,v)=>{const n=v===''?0:Math.floor(Number(v));if(Number.isFinite(n)&&n>=0&&n<=5000)setQty(q=>({...q,[s.itemId]:n}));};
+ async function save(){
+  if(!chosen.length||saving)return;setSaving(true);setSaveErr('');
+  try{const r=await fetch('/api/takeorder',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id:orderId.current,shop,note,lines:chosen.map(s=>({itemId:s.itemId,qty:qty[s.itemId]}))})}).then(r=>r.json());
+   if(r.success){setSaved({shop:r.shop||shop,total:r.total??total});setShop(null);setMenu(null);setQty({});setNote('');orderId.current=newOrderId();loadBook();window.scrollTo(0,0);}
+   else setSaveErr(r.error||'The order wasn’t saved. Try again.');}
+  catch(e){setSaveErr('The order wasn’t saved. Check the connection and try again.');}
+  setSaving(false);
+ }
+ const bookList=<section className="t-card"><div className="t-head"><h3>Orders taken here</h3><button className="t-link" onClick={loadBook}>Refresh</button></div>
+  {bookErr&&<p className="t-muted">{bookErr}</p>}{!book&&!bookErr&&<p className="t-muted">Loading…</p>}{book&&!book.length&&<p className="t-muted">No orders taken here yet.</p>}
+  {book&&book.map(o=><div className="t-order" key={o.id}><div className="t-order-top"><strong>{o.shop}</strong><BookStatus o={o}/></div>
+   <div className="t-muted">{takenText(o.taken)} · {money(o.sosTotal??o.total)} · {o.lines.map(l=>l.qty+' '+l.label).join(' · ')}</div>
+   {o.status==='Problem'&&o.message&&<p className="to-msg">{o.message}</p>}</div>)}</section>;
+ if(!shop){
+  const q=find.trim().toLowerCase();
+  const list=(shops||[]).filter(x=>!q||x.name.toLowerCase().includes(q)||(x.company||'').toLowerCase().includes(q)||(x.town||'').toLowerCase().includes(q));
+  return <div className="today"><h2 className="t-hello">Take an order</h2>
+   {saved&&<p className="pl-saved">Saved the order for {saved.shop} ({money(saved.total)}). Its status below changes to In SOS once it’s sent.</p>}
+   {shopErr?<section className="t-card"><p className="t-muted">{shopErr}</p></section>:!shops?<section className="t-card"><p className="t-muted">Loading your shops…</p></section>:<>
+   <input className="t-search" type="search" placeholder="Which shop? Type a name or town" value={find} onChange={e=>setFind(e.target.value)} aria-label="Find a shop or town"/>
+   <section className="t-card">{!list.length&&<p className="t-muted">No shops match that.</p>}{list.slice(0,q?60:25).map(x=><button className="t-shop" key={x.name} onClick={()=>pick(x.name)}><span className="t-shop-name"><strong>{x.name}</strong>{(x.town||x.state||x.company)&&<small>{[x.company,[x.town,x.state].filter(Boolean).join(', ')].filter(Boolean).join(' · ')}</small>}</span><span className="t-side">Last order<br/>{shortDate(x.last)}</span></button>)}
+   {!q&&list.length>25&&<p className="t-muted">Type to find the other {list.length-25} shops.</p>}</section></>}
+   {bookList}</div>;
+ }
+ const rows=f=><div className="to-flavor" key={f.flavor}><strong className="to-name">{f.flavor}</strong><div className="to-sizes">{f.sizes.map(s=>{const n=qty[s.itemId]||0,bag=s.size==='bag',step=bag?6:1;return <div className={'to-size'+(n?' to-on':'')} key={s.itemId}>
+  <span className="to-size-top">{bag?'Bags':s.label}<small>{priceText(s.price)}{bag?' a bag':' each'}</small></span>
+  <span className="to-step"><button type="button" onClick={()=>bump(s,-step)} aria-label={'Fewer '+f.flavor+' '+s.label} disabled={!n}>−</button>
+  <input inputMode="numeric" pattern="[0-9]*" value={n||''} placeholder="0" onChange={e=>type(s,e.target.value.replace(/[^0-9]/g,''))} aria-label={f.flavor+' '+s.label+' quantity'}/>
+  <button type="button" onClick={()=>bump(s,step)} aria-label={'More '+f.flavor+' '+s.label}>+</button></span>
+  {bag&&n>0&&<small className="to-case">{n%6===0?(n/6)+(n===6?' case':' cases'):n+' bags'}</small>}</div>;})}</div></div>;
+ const main=(menu||[]).filter(f=>ORDER_MAIN.includes(f.flavor)),others=(menu||[]).filter(f=>!ORDER_MAIN.includes(f.flavor));
+ const otherOn=others.some(f=>f.sizes.some(s=>(qty[s.itemId]||0)>0));
+ return <div className="today to-page">
+  <button className="t-back" onClick={()=>{if(!chosen.length||window.confirm('Leave this order without saving it?'))setShop(null);}}>‹ Pick another shop</button>
+  <h2 className="t-hello">{shop}</h2>
+  {menuErr&&<section className="t-card"><p className="t-muted">{menuErr}</p></section>}
+  {!menu&&!menuErr&&<section className="t-card"><p className="t-muted">Loading prices…</p></section>}
+  {menu&&<>
+   <section className="t-card"><p className="t-muted to-hint">Bags go up a case (6) at a time. Tap the number to type any amount.</p>{main.map(rows)}
+    {others.length>0&&(more||otherOn?others.map(rows):<button className="t-link" onClick={()=>setMore(true)}>More flavors ({others.length})</button>)}</section>
+   <section className="t-card"><label className="pl-label">Note for this order (optional)<textarea className="to-note" rows="2" maxLength="300" value={note} onChange={e=>setNote(e.target.value)} placeholder="Delivery day, who to ask for…"/></label>
+    <p className="t-muted to-hint">Prices are what this shop paid in SOS last time, or your wholesale list if they haven’t bought that size before.</p></section>
+   <div className="to-bar">{saveErr&&<p className="pl-note pl-note-dark" role="alert">{saveErr}</p>}
+    <div className="to-bar-row"><span><strong>{chosen.length?money(total):'Nothing added yet'}</strong>{chosen.length>0&&<small>{chosen.reduce((t,s)=>t+qty[s.itemId],0)} items</small>}</span>
+    <button className="t-gold" disabled={!chosen.length||saving} onClick={save}>{saving?'Saving…':'Save order'}</button></div></div>
+  </>}
+ </div>;
+}
 const nyKey=d=>new Intl.DateTimeFormat('en-CA',{timeZone:'America/New_York',year:'numeric',month:'2-digit',day:'2-digit'}).format(d);
 const keyDate=k=>{const [y,m,d]=k.split('-').map(Number);return new Date(Date.UTC(y,m-1,d,12));};
 const addDays=(k,n)=>new Date(keyDate(k).getTime()+n*864e5).toISOString().slice(0,10);
@@ -369,10 +443,11 @@ function PlanningView({workspace}){
 function Dashboard({workspace,onKitchen}){
  const [view,setView]=useState('today'),[orders,setOrders]=useState(null),[orderError,setOrderError]=useState(''),[orderNote,setOrderNote]=useState('');
  useEffect(()=>{if(view!=='orders'||orders)return;loadOrders().then(r=>{setOrders(r.orders);const when=r.fromSos?syncedAt(r.synced):'';setOrderNote(r.fromSos?('Open or closed comes from SOS'+(when?', last updated '+when+'.':'.')):'Open or closed couldn’t be read from SOS just now, so these may be out of date.');}).catch(()=>setOrderError('Orders could not be loaded. No example orders are displayed.'));},[view,orders]);
- return <div className="content today-mode"><div className="form-hdr"><h2>Your bake overview</h2><p>See what is needed, then record what you actually made.</p></div><nav className="nav" aria-label="Dashboard views">{[['today','Today'],['planning','Planning'],['shops','Shops'],['plan','What needs baking'],['inventory','Inventory'],['orders','Recent orders'],['bakes','Recent bakes'],['products','Products shown']].map(([key,label])=><button key={key} className={'nav-btn '+(view===key?'active':'')} aria-current={view===key?'page':undefined} onClick={()=>setView(key)}>{label}</button>)}</nav>
+ return <div className="content today-mode"><div className="form-hdr"><h2>Your bake overview</h2><p>See what is needed, then record what you actually made.</p></div><nav className="nav" aria-label="Dashboard views">{[['today','Today'],['planning','Planning'],['shops','Shops'],['order','Take an order'],['plan','What needs baking'],['inventory','Inventory'],['orders','Recent orders'],['bakes','Recent bakes'],['products','Products shown']].map(([key,label])=><button key={key} className={'nav-btn '+(view===key?'active':'')} aria-current={view===key?'page':undefined} onClick={()=>setView(key)}>{label}</button>)}</nav>
  {view==='today'&&<TodayView workspace={workspace} onKitchen={onKitchen} onView={setView}/>}
  {view==='planning'&&<PlanningView workspace={workspace}/>}
  {view==='shops'&&<ShopsView/>}
+ {view==='order'&&<TakeOrderView/>}
  {view==='plan'&&<><h2 className="t-hello">What needs baking</h2><div className="dashboard-grid"><section><PlanView workspace={workspace} onKitchen={onKitchen}/></section><RecentBakes workspace={workspace}/></div></>}
  {view==='inventory'&&<><h2 className="t-hello">Inventory</h2><PlanView workspace={workspace} inventoryOnly/></>}
  {view==='bakes'&&<><h2 className="t-hello">Recent bakes</h2><RecentBakes workspace={workspace} standalone/></>}
@@ -673,6 +748,28 @@ body .ab-lbl{font-size:14px}body .chip-lbl{color:var(--tx)}
 .t-order{padding:10px 0;border-bottom:1px solid rgba(0,0,0,0.08)}
 .t-order:last-child{border-bottom:0}
 .t-order-top{display:flex;justify-content:space-between;gap:10px;margin-bottom:2px}
+.to-bad{background:#FCEBEB;color:#A32D2D}
+.to-msg{background:#FCEBEB;color:#A32D2D;border-radius:8px;padding:8px 10px;font-size:14px;margin:6px 0 0}
+.to-hint{margin:0 0 6px}
+.to-flavor{display:grid;gap:6px;padding:10px 0;border-bottom:1px solid rgba(0,0,0,0.08)}
+.to-name{font-size:16px}
+.to-sizes{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:8px}
+.to-size{display:grid;gap:6px;background:#fff;border:1px solid rgba(0,0,0,0.12);border-radius:10px;padding:8px}
+.to-on{border:2px solid #3B6D11;background:#f3f8ec}
+.to-size-top{display:flex;justify-content:space-between;align-items:baseline;gap:6px;font-weight:700;font-size:15px}
+.to-size-top small{font-weight:400;color:#6b6b65;font-size:13px}
+.to-step{display:grid;grid-template-columns:44px 1fr 44px;gap:6px;align-items:center}
+.to-step button{height:44px;border-radius:8px;border:1px solid rgba(0,0,0,0.2);background:#faf9f6;font-size:22px;font-weight:700;color:#262626;cursor:pointer}
+.to-step button:disabled{opacity:0.35}
+.to-step input{height:44px;width:100%;min-width:0;text-align:center;font-size:18px;font-weight:700;border-radius:8px;border:1px solid rgba(0,0,0,0.2);font-family:inherit;color:#262626;background:#fff}
+.to-case{color:#3B6D11;font-weight:700;font-size:13px}
+.to-note{width:100%;font:inherit;font-size:16px;padding:10px;border-radius:8px;border:1px solid rgba(0,0,0,0.2);font-weight:400}
+.to-page{padding-bottom:110px}
+.to-bar{position:sticky;bottom:0;background:#262626;color:#fff;border-radius:12px;padding:12px 14px;display:grid;gap:8px;box-shadow:0 -4px 18px rgba(0,0,0,0.25);z-index:20}
+.to-bar-row{display:flex;justify-content:space-between;align-items:center;gap:12px}
+.to-bar-row span{display:flex;flex-direction:column;font-size:18px}
+.to-bar-row small{color:#cfcfc8;font-size:13px}
+.to-bar .t-gold:disabled{opacity:0.45}
 
 .pl-bar{display:flex;flex-wrap:wrap;justify-content:space-between;gap:10px;align-items:center}
 .pl-seg,.pl-nav{display:flex;gap:4px;background:rgba(255,255,255,0.12);padding:4px;border-radius:999px}
