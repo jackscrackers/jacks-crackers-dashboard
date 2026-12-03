@@ -121,9 +121,16 @@ function BakeWeek({onView}){
  {onView&&<button className="t-link" onClick={()=>onView('planning')}>Plan bakes ›</button>}
  </section>;
 }
+// Recent orders: open or closed comes from SOS, read through the planner helper. If that can't be
+// reached, fall back to the old list from the Orders tab, whose Status column isn't kept up to date.
+function loadOrders(){
+ const old=()=>fetch('/api/proxy',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'getOrders'})}).then(r=>{if(!r.ok)throw Error();return r.json();}).then(r=>{if(!r.success||!Array.isArray(r.orders))throw Error();return {orders:r.orders,fromSos:false};});
+ return fetch('/api/orders').then(r=>r.ok?r.json():null).catch(()=>null).then(r=>r&&r.success&&Array.isArray(r.orders)?{orders:r.orders,fromSos:true,synced:r.synced}:old());
+}
+const syncedAt=iso=>{const d=new Date(iso);return isNaN(d)?'':d.toLocaleString('en-US',{timeZone:'America/New_York',month:'short',day:'numeric',hour:'numeric',minute:'2-digit'});};
 function TodayView({workspace,onKitchen,onView}){
  const [orders,setOrders]=useState(null),[orderError,setOrderError]=useState(''),[local]=useState(readReceipts);
- useEffect(()=>{fetch('/api/proxy',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'getOrders'})}).then(r=>{if(!r.ok)throw Error();return r.json();}).then(r=>{if(!r.success||!Array.isArray(r.orders))throw Error();setOrders(r.orders);}).catch(()=>setOrderError('Orders could not be loaded right now.'));},[]);
+ useEffect(()=>{loadOrders().then(r=>setOrders(r.orders)).catch(()=>setOrderError('Orders could not be loaded right now.'));},[]);
  const last=mergeReceipts(workspace.data?.recent||[],local)[0];
  const lastBags=last?last.flavors.reduce((t,f)=>t+Object.values(f.bags||{}).reduce((a,b)=>a+(typeof b==='number'?b:0),0),0):0;
  const lastNames=last?last.flavors.map(f=>f.flavor).join(' and '):'';
@@ -360,8 +367,8 @@ function PlanningView({workspace}){
  </div>;
 }
 function Dashboard({workspace,onKitchen}){
- const [view,setView]=useState('today'),[orders,setOrders]=useState(null),[orderError,setOrderError]=useState('');
- useEffect(()=>{if(view!=='orders'||orders)return;fetch('/api/proxy',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'getOrders'})}).then(r=>{if(!r.ok)throw Error();return r.json();}).then(r=>{if(!r.success||!Array.isArray(r.orders))throw Error();setOrders(r.orders);}).catch(()=>setOrderError('Orders could not be loaded. No example orders are displayed.'));},[view,orders]);
+ const [view,setView]=useState('today'),[orders,setOrders]=useState(null),[orderError,setOrderError]=useState(''),[orderNote,setOrderNote]=useState('');
+ useEffect(()=>{if(view!=='orders'||orders)return;loadOrders().then(r=>{setOrders(r.orders);const when=r.fromSos?syncedAt(r.synced):'';setOrderNote(r.fromSos?('Open or closed comes from SOS'+(when?', last updated '+when+'.':'.')):'Open or closed couldn’t be read from SOS just now, so these may be out of date.');}).catch(()=>setOrderError('Orders could not be loaded. No example orders are displayed.'));},[view,orders]);
  return <div className="content today-mode"><div className="form-hdr"><h2>Your bake overview</h2><p>See what is needed, then record what you actually made.</p></div><nav className="nav" aria-label="Dashboard views">{[['today','Today'],['planning','Planning'],['shops','Shops'],['plan','What needs baking'],['inventory','Inventory'],['orders','Recent orders'],['bakes','Recent bakes'],['products','Products shown']].map(([key,label])=><button key={key} className={'nav-btn '+(view===key?'active':'')} aria-current={view===key?'page':undefined} onClick={()=>setView(key)}>{label}</button>)}</nav>
  {view==='today'&&<TodayView workspace={workspace} onKitchen={onKitchen} onView={setView}/>}
  {view==='planning'&&<PlanningView workspace={workspace}/>}
@@ -370,7 +377,7 @@ function Dashboard({workspace,onKitchen}){
  {view==='inventory'&&<><h2 className="t-hello">Inventory</h2><PlanView workspace={workspace} inventoryOnly/></>}
  {view==='bakes'&&<><h2 className="t-hello">Recent bakes</h2><RecentBakes workspace={workspace} standalone/></>}
  {view==='products'&&<><h2 className="t-hello">Products shown</h2><ProductVisibility workspace={workspace}/></>}
- {view==='orders'&&<><h2 className="t-hello">Recent orders</h2><section className="panel">{orderError&&<p role="alert">{orderError}</p>}{!orders&&!orderError&&<p>Loading orders…</p>}{orders?.length===0&&<p>No orders supplied by this view.</p>}{orders?.map((o,i)=><div className="order-row" key={`${o.id}:${i}`}><span>{o.id}</span><strong>{o.customer}</strong><span>{o.status}</span></div>)}</section></>}
+ {view==='orders'&&<><h2 className="t-hello">Recent orders</h2><section className="panel">{orderError&&<p role="alert">{orderError}</p>}{orders&&orderNote&&<p className="t-muted">{orderNote}</p>}{!orders&&!orderError&&<p>Loading orders…</p>}{orders?.length===0&&<p>No orders supplied by this view.</p>}{orders?.map((o,i)=><div className="order-row" key={`${o.id}:${i}`}><span>{o.id}</span><strong>{o.customer}</strong><span>{o.status}</span></div>)}</section></>}
  </div>;
 }
 async function sendSavedBake(){const payload=pendingBake();const result=await sendExistingBake();try{rememberReceipt(payload,result);}catch(e){}return result;}
