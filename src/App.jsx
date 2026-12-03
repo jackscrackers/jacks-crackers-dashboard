@@ -117,7 +117,7 @@ function BakeWeek(){
  {state==='notset'&&<p className="t-muted">The bake week isn't set up yet.</p>}
  {state==='error'&&<p className="t-muted">Bake Days couldn't be read right now. The rest of Today still works.</p>}
  {state==='ok'&&!rows.length&&<p className="t-muted">No bake nights on Bake Days this week.</p>}
- {rows.map(r=><div className={'t-row'+(r.isToday?' t-today':'')} key={r.key}><strong className="t-day">{r.isToday?'Tonight':r.day}</strong><span className="t-main">{r.flavor||'Flavor not set yet'}</span><span className="t-side">{r.start?r.start+(r.end?'–'+r.end:''):''}</span></div>)}
+ {rows.map(r=><div className={'t-row'+(r.isToday?' t-today':'')} key={r.key}><strong className="t-day">{r.isToday?'Tonight':r.day}</strong><span className="t-main">{r.noBake?'No bake':(r.flavor||'Flavor not set yet')}</span><span className="t-side">{r.start?r.start+(r.end?'–'+r.end:''):''}</span></div>)}
  </section>;
 }
 function TodayView({workspace,onKitchen,onView}){
@@ -160,11 +160,82 @@ function ShopsView(){
  <section className="t-card">{!list.length&&<p className="t-muted">No shops match that.</p>}{list.map(x=><button className="t-shop" key={x.name} onClick={()=>{setOpen(x.name);window.scrollTo(0,0);}}><span className="t-shop-name"><strong>{x.name}</strong>{(x.town||x.state)&&<small>{[x.town,x.state].filter(Boolean).join(', ')}</small>}</span><span className="t-side">Last order {shortDate(x.lastOrder)}<br/>{x.orderCount} {x.orderCount===1?'order':'orders'}</span></button>)}</section>
  </div>;
 }
+const PLAN_FLAVORS=[...FLAVORS.filter(f=>f!=='Graham Crackers'),'Cluck Yeah!','Clementine Basil','Coffee','Cranberry Cornbread','Dill','Fire','Lemon Pistachio','Maple Apple','Ranch','Blueberry','Egg Nog','Mulled Wine','Pumpkin','Roasted Peach','Spinach','Strawberry','Spent Grain','Graham Crackers','Lavender Shortbread','Shortbread Cookies'];
+const nyKey=d=>new Intl.DateTimeFormat('en-CA',{timeZone:'America/New_York',year:'numeric',month:'2-digit',day:'2-digit'}).format(d);
+const keyDate=k=>{const [y,m,d]=k.split('-').map(Number);return new Date(Date.UTC(y,m-1,d,12));};
+const addDays=(k,n)=>new Date(keyDate(k).getTime()+n*864e5).toISOString().slice(0,10);
+const mondayOf=k=>addDays(k,-((keyDate(k).getUTCDay()+6)%7));
+const fmtKey=(k,o)=>keyDate(k).toLocaleDateString('en-US',{timeZone:'UTC',...o});
+function nightKind(n){const t=(n.title||'').trim();if(/^no[\s-]*bake\b/i.test(t))return {kind:'nobake',flavor:null};const m=t.match(/^bake\b\s*[—–:\-]*\s*(.*)$/i);const f=m?m[1].trim():t;return f?{kind:'planned',flavor:f}:{kind:'open',flavor:null};}
+function planRange(view,anchor){
+ if(view==='day')return {from:anchor,to:anchor,days:[anchor]};
+ if(view==='week'){const from=mondayOf(anchor);return {from,to:addDays(from,6),days:[0,1,2,3,4,5,6].map(i=>addDays(from,i))};}
+ const first=anchor.slice(0,8)+'01';const from=mondayOf(first);const d=keyDate(first);const last=new Date(Date.UTC(d.getUTCFullYear(),d.getUTCMonth()+1,0,12)).toISOString().slice(0,10);const to=addDays(mondayOf(last),6);const days=[];for(let k=from;k<=to;k=addDays(k,1))days.push(k);return {from,to,days};
+}
+function NightEditor({night,live,onClose,onSaved}){
+ const info=nightKind(night);const parts=(info.flavor||'').split(' and ');
+ const [one,setOne]=useState(PLAN_FLAVORS.includes(parts[0])?parts[0]:''),[two,setTwo]=useState(PLAN_FLAVORS.includes(parts[1])?parts[1]:''),[busy,setBusy]=useState(false),[msg,setMsg]=useState('');
+ const save=async title=>{setBusy(true);setMsg('');try{const r=await fetch('/api/planner',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id:night.id,title})}).then(r=>r.json());if(r.success){onSaved(night.id,r.night?.title||title);}else setMsg(r.notSetUp?'Saving isn’t switched on yet.':(r.error||'That didn’t save. Nothing was changed.'));}catch(e){setMsg('That didn’t save. Nothing was changed.');}setBusy(false);};
+ const canSave=live&&night.id;
+ const picked=[one,two].filter(Boolean);
+ return <div className="pl-sheet" role="dialog" aria-modal="true" aria-label="Plan this night" onClick={e=>{if(e.target===e.currentTarget)onClose();}}><div className="pl-sheet-box">
+ <div className="t-head"><h3>{fmtKey(night.date,{weekday:'long',month:'short',day:'numeric'})}</h3><button className="pl-x" onClick={onClose} aria-label="Close">✕</button></div>
+ <p className="t-muted">{night.start?night.start+(night.end?' – '+night.end:''):''} · Now: <strong>{info.kind==='nobake'?'No bake':info.kind==='planned'?info.flavor:'Open, no flavor yet'}</strong></p>
+ {!canSave&&<p className="pl-note">Saving switches on after the one-time setup. Until then this is view only.</p>}
+ {canSave&&info.kind!=='nobake'&&<>
+ <label className="pl-label">Flavor<select value={one} onChange={e=>setOne(e.target.value)}><option value="">Pick a flavor</option>{PLAN_FLAVORS.map(f=><option key={f}>{f}</option>)}</select></label>
+ <label className="pl-label">Second flavor (optional)<select value={two} onChange={e=>setTwo(e.target.value)}><option value="">None</option>{PLAN_FLAVORS.filter(f=>f!==one).map(f=><option key={f}>{f}</option>)}</select></label>
+ <div className="pl-actions"><button className="t-gold" disabled={busy||!one} onClick={()=>save('Bake: '+picked.join(' and '))}>{busy?'Saving…':'Save to Bake Days'}</button>
+ {info.kind==='planned'&&<button className="pl-plain" disabled={busy} onClick={()=>save('Bake')}>Clear flavor</button>}
+ <button className="pl-plain" disabled={busy} onClick={()=>save('No bake')}>Mark No bake</button></div></>}
+ {canSave&&info.kind==='nobake'&&<div className="pl-actions"><button className="t-gold" disabled={busy} onClick={()=>save('Bake')}>{busy?'Saving…':'Reopen this night'}</button></div>}
+ {msg&&<p role="alert" className="pl-note">{msg}</p>}
+ </div></div>;
+}
+function PlanningView(){
+ const todayKey=nyKey(new Date());
+ const [view,setView]=useState('week'),[anchor,setAnchor]=useState(todayKey),[data,setData]=useState(null),[state,setState]=useState('loading'),[open,setOpen]=useState(null),[saved,setSaved]=useState('');
+ const range=planRange(view,anchor);
+ const load=useCallback(()=>{setState('loading');fetch(`/api/planner?from=${range.from}&to=${range.to}`).then(r=>r.json()).then(r=>{if(r.success){setData(r);setState('ok');}else setState(r.notSetUp?'notset':'error');}).catch(()=>setState('error'));},[range.from,range.to]);
+ useEffect(()=>{load();},[load]);
+ const step=dir=>setAnchor(a=>view==='day'?addDays(a,dir):view==='week'?addDays(a,7*dir):(()=>{const d=keyDate(a.slice(0,8)+'01');return new Date(Date.UTC(d.getUTCFullYear(),d.getUTCMonth()+dir,1,12)).toISOString().slice(0,10);})());
+ const label=view==='day'?fmtKey(anchor,{weekday:'long',month:'long',day:'numeric'}):view==='week'?fmtKey(range.from,{month:'short',day:'numeric'})+' – '+fmtKey(range.to,{month:'short',day:'numeric',year:'numeric'}):fmtKey(anchor.slice(0,8)+'01',{month:'long',year:'numeric'});
+ const nights=data?.nights||[],events=data?.events||[];
+ const onDay=k=>({nights:nights.filter(n=>n.date===k),events:events.filter(e=>e.date<=k&&(e.lastDate||e.date)>=k)});
+ const onSaved=(id,title)=>{setData(d=>({...d,nights:d.nights.map(n=>n.id===id?{...n,title}:n)}));const n=nights.find(x=>x.id===id);setSaved(n?`Saved: ${fmtKey(n.date,{weekday:'short',month:'short',day:'numeric'})} is now “${title}”.`:'Saved.');setOpen(null);};
+ const month=anchor.slice(0,7);
+ return <div className="today planning">
+ <h2 className="t-hello">Planning</h2>
+ <div className="pl-bar">
+ <div className="pl-seg" role="group" aria-label="Calendar view">{[['day','Day'],['week','Week'],['month','Month']].map(([k,l])=><button key={k} className={view===k?'on':''} aria-pressed={view===k} onClick={()=>setView(k)}>{l}</button>)}</div>
+ <div className="pl-nav"><button onClick={()=>step(-1)} aria-label="Earlier">‹</button><button onClick={()=>setAnchor(todayKey)}>Today</button><button onClick={()=>step(1)} aria-label="Later">›</button></div>
+ </div>
+ <p className="pl-range">{label}</p>
+ {saved&&<p className="pl-saved" role="status">{saved}</p>}
+ {state==='ok'&&!data.live&&<p className="pl-note pl-note-dark">{data.helperTrouble?'Market days and saving couldn’t be reached just now, so this shows Bake Days only.':'This shows Bake Days only. Market days and saving switch on after a one-time setup.'}</p>}
+ {state==='notset'&&<section className="t-card"><p className="t-muted">Bake Days isn’t set up for this copy of the app.</p></section>}
+ {state==='error'&&<section className="t-card"><p className="t-muted">Your calendars couldn’t be read right now. Try again in a minute.</p></section>}
+ {(state==='ok'||(state==='loading'&&data))&&<div className={'pl-grid pl-'+view+(state==='loading'?' pl-loading':'')}>
+ {view==='month'&&['Mon','Tue','Wed','Thu','Fri','Sat','Sun'].map(d=><div className="pl-dow" key={d}>{d}</div>)}
+ {range.days.map(k=>{const {nights:ns,events:es}=onDay(k);const other=view==='month'&&k.slice(0,7)!==month;const blocked=es.length>0;
+ return <div key={k} className={'pl-day'+(k===todayKey?' pl-today':'')+(other?' pl-other':'')+(blocked?' pl-blocked':'')}>
+ <div className="pl-date">{view==='month'?<strong>{Number(k.slice(8))}</strong>:<><strong>{fmtKey(k,{weekday:'short'})}</strong> <span>{fmtKey(k,{month:'short',day:'numeric'})}</span></>}</div>
+ {es.map((e,i)=><div className="pl-event" key={'e'+i} title={e.title}><span>{e.title}</span>{view!=='month'&&e.start&&<small>{e.start}–{e.end}</small>}</div>)}
+ {ns.map((n,i)=>{const kd=nightKind(n);return <button key={'n'+i} className={'pl-night pl-'+kd.kind} onClick={()=>setOpen(n)}><span>{kd.kind==='nobake'?'No bake':kd.kind==='planned'?kd.flavor:'Open night'}</span>{view!=='month'&&n.start&&<small>{n.start}</small>}</button>;})}
+ {view!=='month'&&!ns.length&&!es.length&&<p className="pl-empty">Nothing planned</p>}
+ </div>;})}
+ </div>}
+ {state==='loading'&&!data&&<section className="t-card"><p className="t-muted">Loading your calendars…</p></section>}
+ <p className="pl-key"><span className="pl-k pl-planned">Bake planned</span><span className="pl-k pl-open">Open night</span><span className="pl-k pl-nobake">No bake</span><span className="pl-k pl-ev">Market or event</span></p>
+ {open&&<NightEditor night={open} live={!!data?.live} onClose={()=>setOpen(null)} onSaved={onSaved}/>}
+ </div>;
+}
 function Dashboard({workspace,onKitchen}){
  const [view,setView]=useState('today'),[orders,setOrders]=useState(null),[orderError,setOrderError]=useState('');
  useEffect(()=>{if(view!=='orders'||orders)return;fetch('/api/proxy',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'getOrders'})}).then(r=>{if(!r.ok)throw Error();return r.json();}).then(r=>{if(!r.success||!Array.isArray(r.orders))throw Error();setOrders(r.orders);}).catch(()=>setOrderError('Orders could not be loaded. No example orders are displayed.'));},[view,orders]);
- return <div className="content today-mode"><div className="form-hdr"><h2>Your bake overview</h2><p>See what is needed, then record what you actually made.</p></div><nav className="nav" aria-label="Dashboard views">{[['today','Today'],['shops','Shops'],['plan','What needs baking'],['inventory','Inventory'],['orders','Recent orders'],['bakes','Recent bakes'],['products','Products shown']].map(([key,label])=><button key={key} className={'nav-btn '+(view===key?'active':'')} aria-current={view===key?'page':undefined} onClick={()=>setView(key)}>{label}</button>)}</nav>
+ return <div className="content today-mode"><div className="form-hdr"><h2>Your bake overview</h2><p>See what is needed, then record what you actually made.</p></div><nav className="nav" aria-label="Dashboard views">{[['today','Today'],['planning','Planning'],['shops','Shops'],['plan','What needs baking'],['inventory','Inventory'],['orders','Recent orders'],['bakes','Recent bakes'],['products','Products shown']].map(([key,label])=><button key={key} className={'nav-btn '+(view===key?'active':'')} aria-current={view===key?'page':undefined} onClick={()=>setView(key)}>{label}</button>)}</nav>
  {view==='today'&&<TodayView workspace={workspace} onKitchen={onKitchen} onView={setView}/>}
+ {view==='planning'&&<PlanningView/>}
  {view==='shops'&&<ShopsView/>}
  {view==='plan'&&<><h2 className="t-hello">What needs baking</h2><div className="dashboard-grid"><section><PlanView workspace={workspace} onKitchen={onKitchen}/></section><RecentBakes workspace={workspace}/></div></>}
  {view==='inventory'&&<><h2 className="t-hello">Inventory</h2><PlanView workspace={workspace} inventoryOnly/></>}
@@ -466,6 +537,52 @@ body .ab-lbl{font-size:14px}body .chip-lbl{color:var(--tx)}
 .t-order:last-child{border-bottom:0}
 .t-order-top{display:flex;justify-content:space-between;gap:10px;margin-bottom:2px}
 
+.pl-bar{display:flex;flex-wrap:wrap;justify-content:space-between;gap:10px;align-items:center}
+.pl-seg,.pl-nav{display:flex;gap:4px;background:rgba(255,255,255,0.12);padding:4px;border-radius:999px}
+.pl-seg button,.pl-nav button{background:transparent;border:0;color:#fff;font-weight:700;font-size:15px;padding:8px 16px;border-radius:999px;cursor:pointer;min-height:40px!important}
+.pl-seg button.on{background:#e8be35;color:#262626}
+.pl-nav button{min-width:44px}
+.pl-range{color:#fff;font-size:18px;font-weight:700;margin:2px 0}
+.pl-note{background:#FAEEDA;color:#854F0B;border-radius:10px;padding:10px 12px;font-size:14px;margin:8px 0 0}
+.pl-note-dark{margin:0}
+.pl-saved{background:#EAF3DE;color:#3B6D11;border-radius:10px;padding:10px 12px;font-size:15px;font-weight:600;margin:0}
+.pl-grid{display:grid;gap:8px}
+.pl-loading{opacity:0.55}
+.pl-week{grid-template-columns:1fr}
+.pl-day{background:#faf9f6;color:#262626;border-radius:12px;padding:10px 12px;display:flex;flex-direction:column;gap:6px;min-width:0}
+.pl-week .pl-day{flex-direction:row;flex-wrap:wrap;align-items:center}
+.pl-week .pl-date{min-width:110px}
+.pl-date{font-size:15px}.pl-date span{color:#6b6b65}
+.pl-today{box-shadow:inset 0 0 0 3px #e8be35}
+.pl-blocked{background:#fdf3e1}
+.pl-other{opacity:0.45}
+.pl-empty{color:#9a9a94;font-size:14px;margin:0}
+.pl-night,.pl-event{display:flex;flex-direction:column;align-items:flex-start;gap:1px;border-radius:8px;padding:8px 10px;font:inherit;font-size:15px;font-weight:700;text-align:left;min-width:0;max-width:100%}
+.pl-night span,.pl-event span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:100%}
+.pl-night small,.pl-event small{font-weight:500;font-size:12px;opacity:0.85}
+.pl-night{cursor:pointer;min-height:0!important}
+.pl-planned{background:#3B6D11;color:#fff;border:2px solid #3B6D11}
+.pl-open{background:#fff;color:#3B6D11;border:2px dashed #3B6D11}
+.pl-nobake{background:#e4e3df;color:#6b6b65;border:2px solid #e4e3df;text-decoration:line-through}
+.pl-event{background:#e8a33d;color:#3d2600;border:2px solid #e8a33d}
+.pl-key{display:flex;flex-wrap:wrap;gap:8px;margin:4px 0 0}
+.pl-k{font-size:13px;font-weight:700;border-radius:999px;padding:4px 10px}
+.pl-k.pl-ev{background:#e8a33d;color:#3d2600}
+.pl-month{grid-template-columns:repeat(7,minmax(0,1fr));gap:4px}
+.pl-dow{color:#fff;font-weight:700;font-size:13px;text-align:center}
+.pl-month .pl-day{padding:6px;min-height:92px;gap:4px;border-radius:8px}
+.pl-month .pl-night,.pl-month .pl-event{font-size:12px;padding:3px 5px;border-radius:5px;width:100%}
+.pl-month .pl-date{font-size:13px}
+.pl-sheet{position:fixed;inset:0;background:rgba(0,0,0,0.45);display:flex;align-items:flex-end;justify-content:center;z-index:50;padding:12px}
+.pl-sheet-box{background:#faf9f6;color:#262626;border-radius:16px;padding:16px;width:100%;max-width:520px;display:grid;gap:10px;max-height:90svh;overflow:auto}
+.pl-x{background:none;border:0;font-size:20px;cursor:pointer;color:#262626;min-height:0!important}
+.pl-label{display:grid;gap:4px;font-weight:700;font-size:15px}
+.pl-label select{font-size:16px;padding:10px;border-radius:10px;border:1px solid rgba(0,0,0,0.2);background:#fff;font-family:inherit}
+.pl-actions{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.pl-plain{background:#fff;color:#262626;border:1px solid rgba(0,0,0,0.2);border-radius:999px;padding:10px 16px;font-weight:700;font-size:15px;cursor:pointer}
+.pl-actions button:disabled{opacity:0.5;cursor:default}
+@media(min-width:700px){.pl-week{grid-template-columns:repeat(7,minmax(0,1fr));gap:6px}.pl-week .pl-day{flex-direction:column;align-items:stretch;min-height:220px}.pl-week .pl-date{min-width:0}.pl-week .pl-night,.pl-week .pl-event{width:100%}.pl-sheet{align-items:center}}
+@media(max-width:699px){.pl-month .pl-night span,.pl-month .pl-event span{font-size:10px}.pl-month .pl-day{min-height:70px;padding:4px}}
 `;
 
 function Panel({title,dot,children}){

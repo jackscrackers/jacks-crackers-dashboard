@@ -29,8 +29,13 @@ function dayLabel(key) {
 }
 
 // "Bake — White Wine" or "Bake: White Wine" gives the flavor; a plain "Bake" has no flavor yet.
-function flavorFrom(title) {
+// "No bake" marks a night that is taken out of the running, so it has no flavor.
+export function isNoBake(title) {
+  return /^\s*no[\s-]*bake\b/i.test(title || "");
+}
+export function flavorFrom(title) {
   const t = (title || "").trim();
+  if (isNoBake(t)) return null;
   const m = t.match(/^bake\b\s*[—–:\-]*\s*(.*)$/i);
   if (m) return m[1].trim() || null;
   return t || null;
@@ -46,15 +51,16 @@ function thisWeek(now) {
   return { today: today.key, keys };
 }
 
-export function bakeWeek(icsText, now = new Date(), reader = ICAL) {
+// Every Bake Days night between two dates (each "YYYY-MM-DD", both included), in Keene time.
+export function nightsBetween(icsText, firstKey, lastKey, reader = ICAL) {
   const ICAL = reader;
   const root = new ICAL.Component(ICAL.parse(icsText));
   for (const tz of root.getAllSubcomponents("vtimezone")) ICAL.TimezoneService.register(tz);
 
-  const { today, keys } = thisWeek(now);
-  const wanted = new Set(keys);
-  const from = ICAL.Time.fromJSDate(new Date(now.getTime() - 9 * DAY_MS), true);
-  const until = ICAL.Time.fromJSDate(new Date(now.getTime() + 9 * DAY_MS), true);
+  const toDate = (key) => { const [y, m, d] = key.split("-").map(Number); return new Date(Date.UTC(y, m - 1, d, 12)); };
+  const inRange = (key) => key >= firstKey && key <= lastKey;
+  const from = ICAL.Time.fromJSDate(new Date(toDate(firstKey).getTime() - 2 * DAY_MS), true);
+  const until = ICAL.Time.fromJSDate(new Date(toDate(lastKey).getTime() + 2 * DAY_MS), true);
 
   const masters = new Map();
   const exceptions = [];
@@ -80,8 +86,8 @@ export function bakeWeek(icsText, now = new Date(), reader = ICAL) {
       startText = nyTime(s);
       if (end) endText = nyTime(end.toJSDate());
     }
-    if (!wanted.has(key)) return;
-    nights.push({ date: key, title: item.summary || "", flavor: flavorFrom(item.summary), start: startText, end: endText, sort: start.toUnixTime() });
+    if (!inRange(key)) return;
+    nights.push({ date: key, title: item.summary || "", flavor: flavorFrom(item.summary), noBake: isNoBake(item.summary), start: startText, end: endText, sort: start.toUnixTime() });
   };
 
   for (const event of masters.values()) {
@@ -100,24 +106,36 @@ export function bakeWeek(icsText, now = new Date(), reader = ICAL) {
   }
 
   nights.sort((a, b) => a.sort - b.sort);
+  return nights.map(({ sort, ...n }) => n);
+}
+
+export function bakeWeek(icsText, now = new Date(), reader = ICAL) {
+  const { today, keys } = thisWeek(now);
+  const nights = nightsBetween(icsText, keys[0], keys[6], reader);
   const days = keys.map((key) => ({
     date: key,
     label: dayLabel(key),
     isToday: key === today,
-    nights: nights.filter((n) => n.date === key).map(({ sort, ...n }) => n),
+    nights: nights.filter((n) => n.date === key),
   }));
   return { today, days };
 }
 
+export async function readBakeDays() {
+  const address = (process.env.BAKE_DAYS_CALENDAR || "").trim();
+  if (!address) return null;
+  const reply = await fetch(address);
+  if (!reply.ok) throw new Error(`The calendar answered ${reply.status}`);
+  await calendarReader();
+  return reply.text();
+}
+
 export default async function handler(req, res) {
   res.setHeader("Cache-Control", "no-store");
-  const address = (process.env.BAKE_DAYS_CALENDAR || "").trim();
-  if (!address) return res.status(200).json({ success: false, notSetUp: true });
   try {
-    const reply = await fetch(address);
-    if (!reply.ok) throw new Error(`The calendar answered ${reply.status}`);
-    await calendarReader();
-    const week = bakeWeek(await reply.text());
+    const text = await readBakeDays();
+    if (text === null) return res.status(200).json({ success: false, notSetUp: true });
+    const week = bakeWeek(text);
     return res.status(200).json({ success: true, ...week });
   } catch (e) {
     console.error("Bake Days read failed:", e && e.message);
