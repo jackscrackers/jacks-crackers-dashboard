@@ -161,7 +161,6 @@ function ShopsView(){
  <section className="t-card">{!list.length&&<p className="t-muted">No shops match that.</p>}{list.map(x=><button className="t-shop" key={x.name} onClick={()=>{setOpen(x.name);window.scrollTo(0,0);}}><span className="t-shop-name"><strong>{x.name}</strong>{(x.town||x.state)&&<small>{[x.town,x.state].filter(Boolean).join(', ')}</small>}</span><span className="t-side">Last order {shortDate(x.lastOrder)}<br/>{x.orderCount} {x.orderCount===1?'order':'orders'}</span></button>)}</section>
  </div>;
 }
-const PLAN_FLAVORS=[...FLAVORS.filter(f=>f!=='Graham Crackers'),'Cluck Yeah!','Clementine Basil','Coffee','Cranberry Cornbread','Dill','Fire','Lemon Pistachio','Maple Apple','Ranch','Blueberry','Egg Nog','Mulled Wine','Pumpkin','Roasted Peach','Spinach','Strawberry','Spent Grain','Graham Crackers','Lavender Shortbread','Shortbread Cookies'];
 const nyKey=d=>new Intl.DateTimeFormat('en-CA',{timeZone:'America/New_York',year:'numeric',month:'2-digit',day:'2-digit'}).format(d);
 const keyDate=k=>{const [y,m,d]=k.split('-').map(Number);return new Date(Date.UTC(y,m-1,d,12));};
 const addDays=(k,n)=>new Date(keyDate(k).getTime()+n*864e5).toISOString().slice(0,10);
@@ -249,6 +248,7 @@ async function sendSavedBake(){const payload=pendingBake();const result=await se
 
 const APPS_SCRIPT_URL = "/api/proxy";
 const FLAVORS = ["Red Wine","White Wine","Tomato Basil","Garlic Herb","Buttermilk Bacon","Lavender Rosemary","Cracked Pepper & Sage","Spicy Chocolate Mint","Chocolate Graham","Graham Crackers"];
+const PLAN_FLAVORS=[...FLAVORS.filter(f=>f!=='Graham Crackers'),'Cluck Yeah!','Clementine Basil','Coffee','Cranberry Cornbread','Dill','Fire','Lemon Pistachio','Maple Apple','Ranch','Blueberry','Egg Nog','Mulled Wine','Pumpkin','Roasted Peach','Spinach','Strawberry','Spent Grain','Graham Crackers','Lavender Shortbread','Shortbread Cookies'];
 const SHORTBREAD = ["Lavender Shortbread Single","Lavender Shortbread 6-Pack","Shortbread Cookies, Individually Packaged"];
 const SIZES = [{key:"s45",label:"4.5oz",oz:4.5,mult:1},{key:"s15",label:"15oz",oz:15,mult:4},{key:"s450",label:"45oz",oz:45,mult:10}];
 const SHORTBREAD_PACKS={"Lavender Shortbread Single":{"packageOz":2.3,"label":"single packs"},"Lavender Shortbread 6-Pack":{"packageOz":12,"label":"6-packs"},"Shortbread Cookies, Individually Packaged":{"packageOz":2.3,"label":"cookie packs"}};
