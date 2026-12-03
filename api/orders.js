@@ -1,4 +1,4 @@
-// Recent orders with SOS's own open or closed, read by the Shop Book planner helper
+// Recent orders with SOS's own open or closed, open ones first, read by the Shop Book planner helper
 // from the "SOS API Sync" tab of the order sheet. Read only. If the helper can't
 // answer, the app falls back to the old order list.
 export default async function handler(req, res) {
@@ -12,12 +12,13 @@ export default async function handler(req, res) {
     if (!out || !out.success || !Array.isArray(out.orders)) {
       return res.status(200).json({ success: false, error: "Open or closed couldn't be read from SOS just now." });
     }
-    const orders = out.orders.slice(0, 20).map((o) => ({
+    // Every open order first, then the latest 20 closed ones (the helper sends them in that order).
+    const orders = out.orders.slice(0, 120).map((o) => ({
       id: String(o.id || ""),
       customer: String(o.customer || ""),
       date: String(o.date || "").slice(0, 10),
       status: o.status === "Closed" ? "Closed" : "Open",
-    }));
+    })).sort((a, b) => (a.status === b.status ? 0 : a.status === "Open" ? -1 : 1));
     return res.status(200).json({ success: true, fromSos: true, synced: String(out.synced || ""), orders });
   } catch (e) {
     console.error("Orders from SOS failed:", e && e.message);
