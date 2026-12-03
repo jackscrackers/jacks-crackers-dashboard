@@ -111,7 +111,7 @@ function BakeWeek({onView}){
  const [week,setWeek]=useState(null),[state,setState]=useState('loading');
  const load=useCallback(()=>{fetch('/api/week').then(r=>r.json()).then(r=>{if(r.success){setWeek(r);setState('ok');}else setState(r.notSetUp?'notset':'error');}).catch(()=>setState('error'));},[]);
  useEffect(()=>{load();const visible=()=>{if(document.visibilityState==='visible')load();};document.addEventListener('visibilitychange',visible);return()=>document.removeEventListener('visibilitychange',visible);},[load]);
- const rows=state==='ok'?week.days.flatMap(d=>d.nights.map((n,i)=>({...n,key:d.date+':'+i,day:d.label.split(',')[0],isToday:d.isToday}))):[];
+ const rows=state==='ok'?week.days.flatMap(d=>d.nights.filter(n=>!n.noBake).map((n,i)=>({...n,key:d.date+':'+i,day:d.label.split(',')[0],isToday:d.isToday}))):[];
  return <section className="t-card"><div className="t-head"><h3>Baking this week</h3><small>from your Bake Days calendar</small></div>
  {state==='loading'&&<p className="t-muted">Loading Bake Days…</p>}
  {state==='notset'&&<p className="t-muted">The bake week isn't set up yet.</p>}
@@ -194,15 +194,16 @@ function NightEditor({night,live,onClose,onSaved}){
 }
 function PlanningView(){
  const todayKey=nyKey(new Date());
- const [view,setView]=useState('week'),[anchor,setAnchor]=useState(todayKey),[data,setData]=useState(null),[state,setState]=useState('loading'),[open,setOpen]=useState(null),[saved,setSaved]=useState('');
+ const [view,setView]=useState('week'),[showHidden,setShowHidden]=useState(false),[anchor,setAnchor]=useState(todayKey),[data,setData]=useState(null),[state,setState]=useState('loading'),[open,setOpen]=useState(null),[saved,setSaved]=useState('');
  const range=planRange(view,anchor);
  const load=useCallback(()=>{setState('loading');fetch(`/api/planner?from=${range.from}&to=${range.to}`).then(r=>r.json()).then(r=>{if(r.success){setData(r);setState('ok');}else setState(r.notSetUp?'notset':'error');}).catch(()=>setState('error'));},[range.from,range.to]);
  useEffect(()=>{load();},[load]);
  const step=dir=>setAnchor(a=>view==='day'?addDays(a,dir):view==='week'?addDays(a,7*dir):(()=>{const d=keyDate(a.slice(0,8)+'01');return new Date(Date.UTC(d.getUTCFullYear(),d.getUTCMonth()+dir,1,12)).toISOString().slice(0,10);})());
  const label=view==='day'?fmtKey(anchor,{weekday:'long',month:'long',day:'numeric'}):view==='week'?fmtKey(range.from,{month:'short',day:'numeric'})+' – '+fmtKey(range.to,{month:'short',day:'numeric',year:'numeric'}):fmtKey(anchor.slice(0,8)+'01',{month:'long',year:'numeric'});
  const nights=data?.nights||[],events=data?.events||[];
- const onDay=k=>({nights:nights.filter(n=>n.date===k),events:events.filter(e=>e.date<=k&&(e.lastDate||e.date)>=k)});
- const onSaved=(id,title)=>{setData(d=>({...d,nights:d.nights.map(n=>n.id===id?{...n,title}:n)}));const n=nights.find(x=>x.id===id);setSaved(n?`Saved: ${fmtKey(n.date,{weekday:'short',month:'short',day:'numeric'})} is now “${title}”.`:'Saved.');setOpen(null);};
+ const hiddenCount=nights.filter(n=>nightKind(n).kind==='nobake').length;
+ const onDay=k=>({nights:nights.filter(n=>n.date===k&&(showHidden||nightKind(n).kind!=='nobake')),events:events.filter(e=>e.date<=k&&(e.lastDate||e.date)>=k)});
+ const onSaved=(id,title)=>{setData(d=>({...d,nights:d.nights.map(n=>n.id===id?{...n,title}:n)}));const n=nights.find(x=>x.id===id);const when=n?fmtKey(n.date,{weekday:'short',month:'short',day:'numeric'}):'That night';setSaved(title==='No bake'?`${when} is off the plan and hidden. Show hidden nights brings it back.`:`Saved: ${when} is now “${title}”.`);setOpen(null);};
  const month=anchor.slice(0,7);
  return <div className="today planning">
  <h2 className="t-hello">Planning</h2>
@@ -226,7 +227,8 @@ function PlanningView(){
  </div>;})}
  </div>}
  {state==='loading'&&!data&&<section className="t-card"><p className="t-muted">Loading your calendars…</p></section>}
- <p className="pl-key"><span className="pl-k pl-planned">Bake planned</span><span className="pl-k pl-open">Open night</span><span className="pl-k pl-nobake">No bake</span><span className="pl-k pl-ev">Market or event</span></p>
+ <p className="pl-key"><span className="pl-k pl-planned">Bake planned</span><span className="pl-k pl-open">Open night</span>{showHidden&&<span className="pl-k pl-nobake">No bake</span>}<span className="pl-k pl-ev">Market or event</span></p>
+ {state==='ok'&&(hiddenCount>0||showHidden)&&<button className="pl-hidden" onClick={()=>setShowHidden(v=>!v)}>{showHidden?'Hide No bake nights':`Show hidden nights (${hiddenCount})`}</button>}
  {open&&<NightEditor night={open} live={!!data?.live} onClose={()=>setOpen(null)} onSaved={onSaved}/>}
  </div>;
 }
@@ -574,6 +576,7 @@ body .ab-lbl{font-size:14px}body .chip-lbl{color:var(--tx)}
 .pl-month .pl-day{padding:6px;min-height:92px;gap:4px;border-radius:8px}
 .pl-month .pl-night,.pl-month .pl-event{font-size:12px;padding:3px 5px;border-radius:5px;width:100%}
 .pl-month .pl-date{font-size:13px}
+.pl-hidden{justify-self:start;background:transparent;border:0;color:#e8f0ea;text-decoration:underline;font-size:14px;padding:4px 0;cursor:pointer;min-height:0!important}
 .pl-sheet{position:fixed;inset:0;background:rgba(0,0,0,0.45);display:flex;align-items:flex-end;justify-content:center;z-index:50;padding:12px}
 .pl-sheet-box{background:#faf9f6;color:#262626;border-radius:16px;padding:16px;width:100%;max-width:520px;display:grid;gap:10px;max-height:90svh;overflow:auto}
 .pl-x{background:none;border:0;font-size:20px;cursor:pointer;color:#262626;min-height:0!important}
