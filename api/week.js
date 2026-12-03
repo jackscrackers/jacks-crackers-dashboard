@@ -41,9 +41,9 @@ export function flavorFrom(title) {
   return t || null;
 }
 
-// Monday to Sunday of the current week, in Keene time.
+// Sunday to Saturday of the current week, in Keene time (how Kevin reads a week).
 function thisWeek(now) {
-  const order = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+  const order = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
   const today = nyParts(now);
   const back = order.indexOf(today.weekday);
   const keys = [];

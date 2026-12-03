@@ -164,13 +164,13 @@ function ShopsView(){
 const nyKey=d=>new Intl.DateTimeFormat('en-CA',{timeZone:'America/New_York',year:'numeric',month:'2-digit',day:'2-digit'}).format(d);
 const keyDate=k=>{const [y,m,d]=k.split('-').map(Number);return new Date(Date.UTC(y,m-1,d,12));};
 const addDays=(k,n)=>new Date(keyDate(k).getTime()+n*864e5).toISOString().slice(0,10);
-const mondayOf=k=>addDays(k,-((keyDate(k).getUTCDay()+6)%7));
+const weekStart=k=>addDays(k,-keyDate(k).getUTCDay());
 const fmtKey=(k,o)=>keyDate(k).toLocaleDateString('en-US',{timeZone:'UTC',...o});
 function nightKind(n){const t=(n.title||'').trim();if(/^no[\s-]*bake\b/i.test(t))return {kind:'nobake',flavor:null};const m=t.match(/^bake\b\s*[—–:\-]*\s*(.*)$/i);const f=m?m[1].trim():t;return f?{kind:'planned',flavor:f}:{kind:'open',flavor:null};}
 function planRange(view,anchor){
  if(view==='day')return {from:anchor,to:anchor,days:[anchor]};
- if(view==='week'){const from=mondayOf(anchor);return {from,to:addDays(from,6),days:[0,1,2,3,4,5,6].map(i=>addDays(from,i))};}
- const first=anchor.slice(0,8)+'01';const from=mondayOf(first);const d=keyDate(first);const last=new Date(Date.UTC(d.getUTCFullYear(),d.getUTCMonth()+1,0,12)).toISOString().slice(0,10);const to=addDays(mondayOf(last),6);const days=[];for(let k=from;k<=to;k=addDays(k,1))days.push(k);return {from,to,days};
+ if(view==='week'){const from=weekStart(anchor);return {from,to:addDays(from,6),days:[0,1,2,3,4,5,6].map(i=>addDays(from,i))};}
+ const first=anchor.slice(0,8)+'01';const from=weekStart(first);const d=keyDate(first);const last=new Date(Date.UTC(d.getUTCFullYear(),d.getUTCMonth()+1,0,12)).toISOString().slice(0,10);const to=addDays(weekStart(last),6);const days=[];for(let k=from;k<=to;k=addDays(k,1))days.push(k);return {from,to,days};
 }
 function NightEditor({night,live,onClose,onSaved}){
  const info=nightKind(night);const parts=(info.flavor||'').split(' and ');
@@ -216,7 +216,7 @@ function PlanningView(){
  {state==='notset'&&<section className="t-card"><p className="t-muted">Bake Days isn’t set up for this copy of the app.</p></section>}
  {state==='error'&&<section className="t-card"><p className="t-muted">Your calendars couldn’t be read right now. Try again in a minute.</p></section>}
  {(state==='ok'||(state==='loading'&&data))&&<div className={'pl-grid pl-'+view+(state==='loading'?' pl-loading':'')}>
- {view==='month'&&['Mon','Tue','Wed','Thu','Fri','Sat','Sun'].map(d=><div className="pl-dow" key={d}>{d}</div>)}
+ {view==='month'&&['Sun','Mon','Tue','Wed','Thu','Fri','Sat'].map(d=><div className="pl-dow" key={d}>{d}</div>)}
  {range.days.map(k=>{const {nights:ns,events:es}=onDay(k);const other=view==='month'&&k.slice(0,7)!==month;const blocked=es.length>0;
  return <div key={k} className={'pl-day'+(k===todayKey?' pl-today':'')+(other?' pl-other':'')+(blocked?' pl-blocked':'')}>
  <div className="pl-date">{view==='month'?<strong>{Number(k.slice(8))}</strong>:<><strong>{fmtKey(k,{weekday:'short'})}</strong> <span>{fmtKey(k,{month:'short',day:'numeric'})}</span></>}</div>
