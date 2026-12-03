@@ -288,7 +288,11 @@ function PlanningView({workspace}){
  const dataRef=useRef(null),dragRef=useRef(null);dataRef.current=data;
  const range=planRange(view,anchor);
  // Day view still reads the whole Sun–Sat week, so suggestions follow the week's flavor order.
- const fetchFrom=view==='day'?weekStart(anchor):range.from,fetchTo=view==='day'?addDays(weekStart(anchor),6):range.to;
+ // A later week or month also reads back to the start of this week, so bakes already planned in
+ // between count against what is still needed (up to the 62-day limit the calendar reader allows).
+ const viewFrom=view==='day'?weekStart(anchor):range.from,fetchTo=view==='day'?addDays(weekStart(anchor),6):range.to;
+ const thisWeek=weekStart(todayKey),reach=Math.round((keyDate(fetchTo)-keyDate(thisWeek))/864e5);
+ const fetchFrom=viewFrom>thisWeek&&reach<=62?thisWeek:viewFrom;
  const load=useCallback(()=>{setState('loading');fetch(`/api/planner?from=${fetchFrom}&to=${fetchTo}`).then(r=>r.json()).then(r=>{if(r.success){setData(r);setState('ok');}else setState(r.notSetUp?'notset':'error');}).catch(()=>setState('error'));},[fetchFrom,fetchTo]);
  useEffect(()=>{load();},[load]);
  const step=dir=>setAnchor(a=>view==='day'?addDays(a,dir):view==='week'?addDays(a,7*dir):(()=>{const d=keyDate(a.slice(0,8)+'01');return new Date(Date.UTC(d.getUTCFullYear(),d.getUTCMonth()+dir,1,12)).toISOString().slice(0,10);})());
@@ -350,7 +354,7 @@ function PlanningView({workspace}){
  {state==='ok'&&(hiddenCount>0||showHidden)&&<button className="pl-hidden" onClick={()=>setShowHidden(v=>!v)}>{showHidden?'Hide No bake nights':`Show hidden nights (${hiddenCount})`}</button>}
  {canDrag&&(nights.some(n=>nightKind(n).kind==='planned')||events.length>0)&&<p className="pl-tip">To move a bake, press and hold it, then slide it onto an open night. Markets and events can be slid onto any day and keep their time.</p>}
  {drag&&<div className={'pl-ghost'+(drag.type==='event'?' pl-ghost-ev':'')} style={{left:drag.x,top:drag.y}}>{drag.type==='event'?drag.item.title:nightKind(drag.item).flavor}</div>}
- {Object.keys(suggestions).length>0&&<p className="pl-tip">Grey boxes are suggested bakes from What needs baking, in your usual flavor order for the week. Tap one to pick a batch size and Accept, Change or Skip. Nothing is saved until you choose.</p>}
+ {nights.some(n=>range.days.includes(n.date)&&suggestions[n.id])&&<p className="pl-tip">Grey boxes are suggested bakes from What needs baking, in your usual flavor order for the week. Tap one to pick a batch size and Accept, Change or Skip. Nothing is saved until you choose.</p>}
  {offer&&suggestions[offer.id]&&<SuggestionSheet night={offer} s={suggestions[offer.id]} busy={busy} onAccept={size=>acceptOffer(offer,size)} onChange={()=>{setPreset(suggestions[offer.id].flavor);setOpen(offer);setOffer(null);}} onSkip={()=>skipNight(offer.id)} onClose={()=>setOffer(null)}/>}
  {open&&<NightEditor night={open} preset={preset} live={!!data?.live} onClose={()=>{setOpen(null);setPreset('');}} onSaved={(id,t)=>{setPreset('');onSaved(id,t);}}/>}
  </div>;
