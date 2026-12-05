@@ -73,7 +73,12 @@ export default async function handler(req, res) {
           packs: [{ itemId: 1, size: "bag", waiting: 6, stock: 4 }, { itemId: 2, size: "15 oz", waiting: 2, stock: 0 }] });
       }
       const notCounted = (Array.isArray(out.notCounted) ? out.notCounted : []).slice(0, 30).map((t) => String(t).slice(0, 160));
-      return res.status(200).json({ success: true, flavors, notCounted, synced: String(out.synced || "") });
+      // Items that aren't crackers but sit in an SOS category (like "S'Mores Sales"): a quiet line each.
+      const other = (Array.isArray(out.other) ? out.other : []).slice(0, 10).map((o) => ({
+        category: String((o && o.category) || "").slice(0, 60),
+        items: (Array.isArray(o && o.items) ? o.items : []).slice(0, 30).map((t) => String(t).slice(0, 160)),
+      })).filter((o) => o.category && o.items.length);
+      return res.status(200).json({ success: true, flavors, notCounted, other, synced: String(out.synced || "") });
     } catch (e) {
       console.error("New items read failed:", e && e.message);
       return res.status(200).json({ success: false });

@@ -106,6 +106,7 @@ function PlanView({workspace,onKitchen,inventoryOnly=false}){
  return <><ReadStatus workspace={workspace}/>{data&&<>
  {data.feeds.filter(feedNotice).map(f=><p className="notice" key={f.name}>{f.name} from SOS: {f.status||'Unknown'}{f.detail?' · '+f.detail:''}</p>)}
  {items&&items.notCounted.length>0&&<p className="notice">Not counted: {items.notCounted.join('; ')}</p>}
+ {items&&(items.other||[]).map(o=><p className="help" key={'other-'+o.category}>{o.category} (not baked): {o.items.join('; ')}</p>)}
  {!inventoryOnly&&<PlanEditor workspace={workspace} extras={extras}/>}
  {inventoryOnly&&<div className="plan-list">{data.plan.map(r=><article className="plan-card" key={r.flavor}>
  <div className="plan-name"><h3>{r.flavor}</h3>{!inventoryOnly&&typeof r.needed==='number'&&r.needed>0&&<span className="badge b-pend">More needed</span>}</div>
