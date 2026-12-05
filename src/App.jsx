@@ -47,7 +47,7 @@ function ProductVisibility({workspace}){
  async function save(){setSaving(true);const result=await apiCall('saveProductVisibility',{products:changes});if(result.success){setChanges({});setMessage('Products shown in the app have been saved for all devices.');await workspace.load();}else setMessage(result.error||'The save could not be confirmed. Load the saved settings before trying again.');setSaving(false);}
  return <section className="panel"><p className="help">Turn off a product you’re not making. Its records stay saved.</p>{!data&&<p className="help">{workspace.loading?'Loading products…':workspace.error||'Products could not be loaded.'}</p>}{data&&<><fieldset disabled={saving} style={{border:0,padding:0}}>{data.products.map(name=><label className="visibility-row" key={name}><input type="checkbox" checked={changes[name]??shown(data,name)} onChange={e=>setChanges(c=>({...c,[name]:e.target.checked}))}/><span>{name}{!data.productionProducts.includes(name)&&<small>Production setup needed before recording a bake.</small>}</span></label>)}<button className="sub-btn" disabled={saving||!Object.keys(changes).length} onClick={save}>{saving?'Saving products…':'Save products shown'}</button></fieldset>{message&&<p role="status">{message}</p>}</>}</section>;
 }
-function PlanEditor({workspace}){
+function PlanEditor({workspace,extras=[]}){
  const [edits,setEdits]=useState({}),[message,setMessage]=useState(''),[saving,setSaving]=useState(false);
  const data={...workspace.data,plan:workspace.data.plan.filter(r=>shown(workspace.data,r.flavor))};
  async function save(){
@@ -75,14 +75,38 @@ function PlanEditor({workspace}){
   {r.stockStatus&&<p className="notice">{r.stockStatus}</p>}
   {Object.values(r.stock).some(x=>typeof x==='number'&&x<0)&&<p className="notice">A stock figure is negative and needs attention. It has been kept visible.</p>}
   </article>;
- })}<button className="sub-btn" disabled={!Object.keys(edits).length||saving||Object.values(edits).some(e=>typeof e.batchSize!=='number'||e.batchSize<=0||typeof e.plannedBatches!=='number'||e.plannedBatches<0)} onClick={save}>{saving?'Saving plan…':'Save plan'}</button></fieldset>
+ })}{extras.map(f=>{const size=chosen||USUAL_BATCH,batches=typeof f.stillToBake==='number'?Math.ceil(f.stillToBake/size):null;
+  return <article className="plan-card" key={'new-'+f.flavor}>
+  <div className="plan-name"><h3>{f.flavor}</h3>{(f.example||isNewFlavor(f.flavor))&&<span className="badge b-new">New</span>}{typeof f.stillToBake==='number'&&f.stillToBake>0&&<span className="badge b-pend">More needed</span>}</div>
+  {f.example&&<p className="help">Example only, on this test copy. Made-up numbers, to show how a new item looks.</p>}
+  <div className="plan-numbers"><Figure label="Customers waiting" value={f.waiting}/><Figure label="In stock" value={f.inStock}/><Figure label="Still to bake" value={f.stillToBake}/><Figure label="Batches estimated" value={batches}/></div>
+  <p className="help">{f.returning?'On an order while it’s turned off in Products shown. Turn it on there to plan its batches.':'Picked up from SOS on its own. Batches estimated use this bake’s batch size.'}</p>
+  <details><summary>Package quantities</summary><div className="package-details">{f.packs.map(p=><p key={p.itemId+p.size}>{p.size}: waiting {displayNumber(p.waiting)} · stock {displayNumber(p.stock)}</p>)}{f.inStock===null&&<p>Stock for this one isn’t in the saved SOS stock list yet, so still to bake can’t be worked out.</p>}</div></details>
+  </article>;})}<button className="sub-btn" disabled={!Object.keys(edits).length||saving||Object.values(edits).some(e=>typeof e.batchSize!=='number'||e.batchSize<=0||typeof e.plannedBatches!=='number'||e.plannedBatches<0)} onClick={save}>{saving?'Saving plan…':'Save plan'}</button></fieldset>
  {message&&<p role="status" className="help">{message}</p>}</section>;
+}
+// New items: crackers on open SOS orders that What needs baking doesn't count yet (a new flavor, or a
+// flavor that's turned off and back on an order), counted by the planner helper from each SOS item name.
+// The New tag shows for a week from the first time this device sees the flavor.
+const NEW_KEY='jc-new-flavors-v1',NEW_DAYS=7;
+const flavorKey=n=>String(n||'').toLowerCase().replace(/&/g,' and ').replace(/!/g,'').replace(/[^a-z0-9]+/g,' ').trim().replace(/ crackers?$/,'');
+function isNewFlavor(name){try{const all=JSON.parse(localStorage.getItem(NEW_KEY)||'{}')||{},k=flavorKey(name);if(!all[k]){all[k]=Date.now();localStorage.setItem(NEW_KEY,JSON.stringify(all));}return Date.now()-all[k]<NEW_DAYS*86400000;}catch(e){return true;}}
+function useNewItems(workspace){
+ const [items,setItems]=useState(null);
+ useEffect(()=>{if(!workspace.data)return;let live=true;fetch('/api/planner?want=items').then(r=>r.json()).then(r=>{if(live)setItems(r&&r.success&&Array.isArray(r.flavors)?r:null);}).catch(()=>{if(live)setItems(null);});return()=>{live=false;};},[workspace.data]);
+ return items;
 }
 function PlanView({workspace,onKitchen,inventoryOnly=false}){
  const data=workspace.data?{...workspace.data,plan:workspace.data.plan.filter(r=>shown(workspace.data,r.flavor))}:null;
+ const items=useNewItems(workspace);
+ const onPage=new Set((data?.plan||[]).map(r=>flavorKey(r.flavor)));
+ const extras=items?items.flavors.filter(f=>!onPage.has(flavorKey(f.flavor))):[];
+ // When the new-items count answered, its own "Not counted" line replaces the order feed's.
+ const feedNotice=f=>f.status!=='Updated'&&!(items&&/^Updated\b.*not counted/i.test(f.status||''));
  return <><ReadStatus workspace={workspace}/>{data&&<>
- {data.feeds.filter(f=>f.status!=='Updated').map(f=><p className="notice" key={f.name}>{f.name} from SOS: {f.status||'Unknown'}{f.detail?' · '+f.detail:''}</p>)}
- {!inventoryOnly&&<PlanEditor workspace={workspace}/>}
+ {data.feeds.filter(feedNotice).map(f=><p className="notice" key={f.name}>{f.name} from SOS: {f.status||'Unknown'}{f.detail?' · '+f.detail:''}</p>)}
+ {items&&items.notCounted.length>0&&<p className="notice">Not counted: {items.notCounted.join('; ')}</p>}
+ {!inventoryOnly&&<PlanEditor workspace={workspace} extras={extras}/>}
  {inventoryOnly&&<div className="plan-list">{data.plan.map(r=><article className="plan-card" key={r.flavor}>
  <div className="plan-name"><h3>{r.flavor}</h3>{!inventoryOnly&&typeof r.needed==='number'&&r.needed>0&&<span className="badge b-pend">More needed</span>}</div>
  {inventoryOnly?<div className="plan-numbers"><Figure label="Regular / single" value={r.stock.s45}/><Figure label="15 oz bags" value={r.stock.s15}/><Figure label="45 oz bags" value={r.stock.s450}/>{(r.packageStock||[]).map(p=><Figure key={p.itemId} label={p.label+" bags"} value={p.stock}/>)}</div>:<><div className="plan-numbers"><Figure label="Customers waiting" value={r.waiting}/><Figure label="In stock" value={r.stockEquivalent}/><Figure label="Still to bake" value={r.needed}/><Figure label="Batches estimated" value={r.batchesNeeded}/></div>
@@ -585,7 +609,7 @@ html,body{height:100%;background:var(--bg);font-family:var(--mono);color:var(--t
 .o-id{color:var(--hi);font-size:11px}.o-name{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .o-right{display:flex;align-items:center;gap:6px}.o-amt{font-size:12px;color:var(--mu)}
 .badge{font-size:10px;padding:3px 8px;border-radius:20px;font-weight:500;white-space:nowrap}
-.b-ship{background:var(--gn-bg);color:var(--gn)}.b-pend{background:var(--am-bg);color:var(--am)}
+.b-ship{background:var(--gn-bg);color:var(--gn)}.b-pend{background:var(--am-bg);color:var(--am)}.b-new{background:var(--bl-bg);color:var(--bl);margin-left:6px}
 .inv-row{display:grid;grid-template-columns:1fr 44px 80px;align-items:center;gap:10px;padding:8px 0;border-bottom:0.5px solid var(--bdr);font-size:12px}
 .inv-row:last-child{border-bottom:none}.i-qty{text-align:right;color:var(--mu);font-size:11px}
 .bar-wrap{height:5px;background:var(--bdr);border-radius:3px;overflow:hidden}

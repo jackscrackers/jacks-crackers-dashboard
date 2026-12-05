@@ -51,6 +51,35 @@ export default async function handler(req, res) {
     }
   }
 
+  // What needs baking: crackers on open SOS orders that aren't counted yet (a new flavor, or one that's
+  // turned off and back on an order), counted by the helper from each item's SOS name. Read only.
+  if (req.query && req.query.want === "items") {
+    if (!helper) return res.status(200).json({ success: false, notSetUp: true });
+    try {
+      const out = await askHelper(helper, { want: "newItems" });
+      if (!out || !out.success || !Array.isArray(out.flavors)) throw new Error((out && out.error) || "No answer");
+      const num = (v) => (typeof v === "number" && Number.isFinite(v) ? v : null);
+      const flavors = out.flavors.slice(0, 40).map((f) => ({
+        flavor: String(f.flavor || "").slice(0, 60),
+        returning: !!f.returning,
+        waiting: num(f.waiting), inStock: num(f.inStock), stillToBake: num(f.stillToBake),
+        packs: (Array.isArray(f.packs) ? f.packs : []).slice(0, 12).map((p) => ({
+          itemId: Number(p.itemId) || 0, size: String(p.size || "").slice(0, 20), waiting: num(p.waiting), stock: num(p.stock),
+        })),
+      })).filter((f) => f.flavor);
+      // Test copies show one made-up example, so the new box can be seen before a real new item exists.
+      if (process.env.VERCEL_ENV === "preview") {
+        flavors.push({ flavor: "Example flavor", example: true, returning: false, waiting: 14, inStock: 4, stillToBake: 10,
+          packs: [{ itemId: 1, size: "bag", waiting: 6, stock: 4 }, { itemId: 2, size: "15 oz", waiting: 2, stock: 0 }] });
+      }
+      const notCounted = (Array.isArray(out.notCounted) ? out.notCounted : []).slice(0, 30).map((t) => String(t).slice(0, 160));
+      return res.status(200).json({ success: true, flavors, notCounted, synced: String(out.synced || "") });
+    } catch (e) {
+      console.error("New items read failed:", e && e.message);
+      return res.status(200).json({ success: false });
+    }
+  }
+
   const { from, to } = req.query || {};
   if (!spanOk(from, to)) return res.status(400).json({ success: false, error: "Pick up to 9 weeks at a time." });
   let helperTrouble = false;
