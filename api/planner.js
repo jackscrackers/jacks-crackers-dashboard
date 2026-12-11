@@ -85,6 +85,27 @@ export default async function handler(req, res) {
     }
   }
 
+  // Projects tab: Kevin's project list, read only, from the "Projects" tab of the order sheet.
+  if (req.query && req.query.want === "projects") {
+    if (!helper) return res.status(200).json({ success: false, notSetUp: true });
+    try {
+      const out = await askHelper(helper, { want: "projects" });
+      if (out && out.error === "Unknown request") return res.status(200).json({ success: false, notReady: true });
+      if (!out || !out.success || !Array.isArray(out.projects)) throw new Error((out && out.error) || "No answer");
+      const text = (v, n) => String(v === undefined || v === null ? "" : v).slice(0, n);
+      const projects = out.projects.slice(0, 300).map((p) => ({
+        name: text(p && p.name, 120), goal: text(p && p.goal, 600), status: text(p && p.status, 40),
+        who: text(p && p.who, 40), business: text(p && p.business, 60), next: text(p && p.next, 600),
+        waitingOn: text(p && p.waitingOn, 60), check: text(p && p.check, 20), last: text(p && p.last, 20),
+        where: text(p && p.where, 300), closeness: text(p && p.closeness, 30),
+      })).filter((p) => p.name);
+      return res.status(200).json({ success: true, projects });
+    } catch (e) {
+      console.error("Projects read failed:", e && e.message);
+      return res.status(200).json({ success: false });
+    }
+  }
+
   const { from, to } = req.query || {};
   if (!spanOk(from, to)) return res.status(400).json({ success: false, error: "Pick up to 9 weeks at a time." });
   let helperTrouble = false;

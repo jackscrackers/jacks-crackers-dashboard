@@ -193,6 +193,79 @@ function ShopsView(){
  <section className="t-card">{!list.length&&<p className="t-muted">No shops match that.</p>}{list.map(x=><button className="t-shop" key={x.name} onClick={()=>{setOpen(x.name);window.scrollTo(0,0);}}><span className="t-shop-name"><strong>{x.name}</strong>{(x.town||x.state)&&<small>{[x.town,x.state].filter(Boolean).join(', ')}</small>}</span><span className="t-side">Last order {shortDate(x.lastOrder)}<br/>{x.orderCount} {x.orderCount===1?'order':'orders'}</span></button>)}</section>
  </div>;
 }
+// Projects: Kevin's project list as a board, read fresh each time from the "Projects" tab of the order sheet.
+const PJ_STAGES=[
+ {k:'idea',n:'Ideas',w:'Thought about, not started'},
+ {k:'make',n:'Being made',w:'Work under way'},
+ {k:'wait',n:'Waiting',w:'Stopped for a decision or a reply'},
+ {k:'run',n:'Running',w:'Live, with small things left'}];
+const PJ_BIZ_ORDER=["Jack's Crackers",'Matilda family','Three Cats','Personal / admin'];
+const PJ_BIZ_CLASS={"jack's crackers":'jc','matilda family':'mf','three cats':'tc','personal / admin':'ct'};
+const PJ_CLOSE={'early days':1,'midway':2,'nearly there':3};
+const PJ_VIEW_KEY='jc-projects-view-v1';
+const pjLow=s=>String(s||'').trim().toLowerCase();
+function pjStage(p){
+ const s=pjLow(p.status);
+ if(['done','parked','shelved','inactive','finished','cancelled','canceled'].includes(s))return 'aside';
+ if((s==='active'||s==='in process')&&/^parked/i.test(String(p.next||'').trim()))return 'aside';
+ if(s==='idea')return 'idea';
+ if(s==='waiting')return 'wait';
+ if(s==='live'||s==='running')return 'run';
+ return 'make';
+}
+const pjKnownStatus=s=>['idea','active','in process','waiting','live'].includes(pjLow(s));
+const pjDay=s=>{const m=String(s||'').match(/^(\d{4})-(\d{2})-(\d{2})/);return m?new Date(Number(m[1]),Number(m[2])-1,Number(m[3])):null;};
+const pjShort=s=>{const d=pjDay(s);return d?d.toLocaleDateString('en-US',{month:'short',day:'numeric'}):String(s||'');};
+const pjMine=p=>pjLow(p.waitingOn)==='you';
+function pjReadView(){try{const v=JSON.parse(localStorage.getItem(PJ_VIEW_KEY)||'{}');return {biz:typeof v.biz==='string'?v.biz:'ALL',onlyMe:!!v.onlyMe};}catch(e){return {biz:'ALL',onlyMe:false};}}
+function ProjectCard({p,sunday}){
+ const close=PJ_CLOSE[pjLow(p.closeness)]||0,day=pjDay(p.last),week=!!(day&&day>=sunday),mine=pjMine(p);
+ const other=!mine&&p.waitingOn&&pjLow(p.waitingOn)!=='nobody';
+ return <article className={'pj-card'+(close?' pj-c'+close:'')}>
+  <h3>{p.name}</h3>
+  {p.next&&<p>{p.next}</p>}
+  <div className="pj-meta">
+   {close>0&&<span className="pj-near">{p.closeness}</span>}
+   {p.business&&<span className={'pj-biz pj-'+(PJ_BIZ_CLASS[pjLow(p.business)]||'xx')}>{p.business}</span>}
+   {!pjKnownStatus(p.status)&&<span className="pj-tag pj-oth">{p.status||'No status yet'}</span>}
+   {mine&&<span className="pj-tag pj-you">Your move</span>}
+   {other&&<span className="pj-tag pj-oth">Waiting on {p.waitingOn}</span>}
+   {week&&<span className="pj-tag pj-wk">Moved this week</span>}
+   {p.last&&<span>Last moved {pjShort(p.last)}</span>}
+  </div>
+  {p.where&&<div className="pj-where">{p.where}</div>}
+ </article>;
+}
+function ProjectsView(){
+ const [list,setList]=useState(null),[state,setState]=useState('loading'),[view,setView]=useState(pjReadView);
+ useEffect(()=>{fetch('/api/planner?want=projects').then(r=>r.json()).then(r=>{if(r.success&&Array.isArray(r.projects)){setList(r.projects);setState('ok');}else setState(r.notSetUp||r.notReady?'notset':'error');}).catch(()=>setState('error'));},[]);
+ useEffect(()=>{try{localStorage.setItem(PJ_VIEW_KEY,JSON.stringify(view));}catch(e){}},[view]);
+ if(state!=='ok')return <div className="today"><h2 className="t-hello">Projects</h2><section className="t-card"><p className="t-muted">{state==='loading'?'Loading your projects…':state==='notset'?"Your project list isn't connected yet.":"Your projects couldn't be read right now. Try again in a minute."}</p></section></div>;
+ return <ProjectsBoard list={list} view={view} setView={setView}/>;
+}
+function ProjectsBoard({list,view,setView,today}){
+ const now=today||new Date(),sunday=new Date(now.getFullYear(),now.getMonth(),now.getDate()-now.getDay());
+ const present=[...new Set(list.map(p=>p.business).filter(Boolean))];
+ const bizList=[...PJ_BIZ_ORDER.filter(b=>present.includes(b)),...present.filter(b=>!PJ_BIZ_ORDER.includes(b)).sort()];
+ const biz=view.biz==='ALL'||bizList.includes(view.biz)?view.biz:'ALL';
+ const inBiz=p=>biz==='ALL'||p.business===biz;
+ const live=list.filter(p=>pjStage(p)!=='aside'&&inBiz(p)),need=live.filter(pjMine);
+ const order=(a,b)=>((PJ_CLOSE[pjLow(b.closeness)]||0)-(PJ_CLOSE[pjLow(a.closeness)]||0))||((pjDay(b.last)||0)-(pjDay(a.last)||0));
+ const aside=list.filter(p=>pjStage(p)==='aside'&&inBiz(p)).sort((a,b)=>(pjDay(b.last)||0)-(pjDay(a.last)||0));
+ return <div className="today pj">
+  <div className="pj-top"><h2 className="t-hello">Projects</h2>
+   <div className="pj-tally"><div><b>{need.length}</b><span>your move next</span></div><div><b>{live.length-need.length}</b><span>with others or running</span></div><div><b>{live.filter(p=>{const d=pjDay(p.last);return d&&d>=sunday;}).length}</b><span>moved this week</span></div></div></div>
+  <div className="pj-bar" role="toolbar" aria-label="Filter the board">
+   {['ALL',...bizList].map(b=><button key={b} type="button" aria-pressed={biz===b} onClick={()=>setView(v=>({...v,biz:b}))}>{b==='ALL'?'All':b}</button>)}
+   <button type="button" className="pj-me" aria-pressed={view.onlyMe} onClick={()=>setView(v=>({...v,onlyMe:!v.onlyMe}))}>Only my moves</button>
+  </div>
+  <div className="pj-key"><span>Card color shows how close each project is to done:</span><span><i className="pj-k1"/>Early days</span><span><i className="pj-k2"/>Midway</span><span><i className="pj-k3"/>Nearly there</span></div>
+  <div className="pj-rails">{PJ_STAGES.map(st=>{let items=live.filter(p=>pjStage(p)===st.k);if(view.onlyMe)items=items.filter(pjMine);items=[...items].sort(order);
+   return <section className="pj-rail" key={st.k} aria-label={st.n}><h3>{st.n}<small>{items.length}</small></h3><p className="pj-what">{st.w}</p>{items.length?items.map((p,i)=><ProjectCard key={p.name+':'+i} p={p} sunday={sunday}/>):<p className="pj-empty">Nothing here.</p>}</section>;})}</div>
+  <details className="pj-aside"><summary>Finished and set aside ({aside.length})</summary><div className="pj-shelf">{aside.length?aside.map((p,i)=><div key={p.name+':'+i}><b>{p.name}</b>{[pjLow(p.status)==='active'||pjLow(p.status)==='in process'?'Parked':p.status,p.business,pjShort(p.last)].filter(Boolean).join(' · ')}{p.next&&<><br/>{p.next}</>}</div>):<p className="pj-empty">Nothing here.</p>}</div></details>
+  <p className="pj-note">From the Projects tab of your order sheet. Change a row there and the board shows it the next time you open Projects.</p>
+ </div>;
+}
 const ORDER_MAIN=['Red Wine','White Wine','Tomato Basil','Garlic Herb','Buttermilk Bacon','Lavender Rosemary','Cracked Pepper & Sage','Spicy Chocolate Mint','Chocolate Graham','Graham Crackers'];
 const newOrderId=()=>'SB-'+new Date().toISOString().slice(0,10).replace(/-/g,'')+'-'+Math.random().toString(36).slice(2,8);
 const priceText=p=>'$'+(Math.round(p*100)/100).toFixed(2);
@@ -499,10 +572,11 @@ function PlanningView({workspace}){
 function Dashboard({workspace,onKitchen}){
  const [view,setView]=useState('today'),[orders,setOrders]=useState(null),[orderError,setOrderError]=useState(''),[orderNote,setOrderNote]=useState('');
  useEffect(()=>{if(view!=='orders'||orders)return;loadOrders().then(r=>{setOrders(r.orders);const when=r.fromSos?syncedAt(r.synced):'';setOrderNote(r.fromSos?('Open or closed comes from SOS'+(when?', last updated '+when+'.':'.')):'Open or closed couldn’t be read from SOS just now, so these may be out of date.');}).catch(()=>setOrderError('Orders could not be loaded. No example orders are displayed.'));},[view,orders]);
- return <div className="content today-mode"><div className="form-hdr"><h2>Your bake overview</h2><p>See what is needed, then record what you actually made.</p></div><nav className="nav" aria-label="Dashboard views">{[['today','Today'],['planning','Planning'],['shops','Shops'],['order','Take an order'],['plan','What needs baking'],['inventory','Inventory'],['orders','Recent orders'],['bakes','Recent bakes'],['products','Products shown']].map(([key,label])=><button key={key} className={'nav-btn '+(view===key?'active':'')} aria-current={view===key?'page':undefined} onClick={()=>setView(key)}>{label}</button>)}</nav>
+ return <div className="content today-mode"><div className="form-hdr"><h2>Your bake overview</h2><p>See what is needed, then record what you actually made.</p></div><nav className="nav" aria-label="Dashboard views">{[['today','Today'],['planning','Planning'],['shops','Shops'],['order','Take an order'],['plan','What needs baking'],['inventory','Inventory'],['orders','Recent orders'],['bakes','Recent bakes'],['products','Products shown'],['projects','Projects']].map(([key,label])=><button key={key} className={'nav-btn '+(view===key?'active':'')} aria-current={view===key?'page':undefined} onClick={()=>setView(key)}>{label}</button>)}</nav>
  {view==='today'&&<TodayView workspace={workspace} onKitchen={onKitchen} onView={setView}/>}
  {view==='planning'&&<PlanningView workspace={workspace}/>}
  {view==='shops'&&<ShopsView/>}
+ {view==='projects'&&<ProjectsView/>}
  {view==='order'&&<TakeOrderView/>}
  {view==='plan'&&<><h2 className="t-hello">What needs baking</h2><div className="dashboard-grid"><section><PlanView workspace={workspace} onKitchen={onKitchen}/></section><RecentBakes workspace={workspace}/></div></>}
  {view==='inventory'&&<><h2 className="t-hello">Inventory</h2><PlanView workspace={workspace} inventoryOnly/></>}
@@ -798,6 +872,47 @@ body .ab-lbl{font-size:14px}body .chip-lbl{color:var(--tx)}
 .t-where{color:#e8f0ea;margin-top:-8px}
 .t-facts{display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:10px}
 .t-facts div{display:flex;flex-direction:column;gap:2px}
+.pj-top{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:flex-end;gap:10px 24px}
+.pj-tally{display:flex;gap:20px;flex-wrap:wrap}
+.pj-tally div{line-height:1.1;display:flex;flex-direction:column}
+.pj-tally b{font-size:30px;color:#e8be35}
+.pj-tally span{font-size:14px;color:#e6efe8}
+.pj-bar{display:flex;flex-wrap:wrap;gap:8px}
+.pj-bar button{font-weight:700;font-size:15px;min-height:44px;padding:0 16px;border-radius:22px;border:1.5px solid rgba(255,255,255,0.45);background:transparent;color:#fff;cursor:pointer}
+.pj-bar button[aria-pressed=true]{background:#fff;color:#1d4429;border-color:#fff}
+.pj-bar .pj-me{margin-left:auto}
+.pj-bar .pj-me[aria-pressed=true]{background:#e8be35;color:#262626;border-color:#e8be35}
+.pj-key{display:flex;flex-wrap:wrap;gap:6px 16px;align-items:center;font-size:14px;color:#e6efe8}
+.pj-key i{display:inline-block;width:16px;height:16px;border-radius:4px;vertical-align:-3px;margin-right:6px;border:1.5px solid}
+.pj-k1{background:#e1ebfa;border-color:#b6cdee}.pj-k2{background:#fbefc6;border-color:#ead38a}.pj-k3{background:#dcf0df;border-color:#a9d5b1}
+.pj-rails{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:16px;align-items:start}
+.pj-rail{display:flex;flex-direction:column;gap:12px;min-width:0}
+.pj-rail h3{color:#fff;font-size:22px;display:flex;align-items:baseline;gap:8px;padding-bottom:8px;border-bottom:5px solid rgba(255,255,255,0.35);margin:0}
+.pj-rail h3 small{font-size:14px;color:#e6efe8;font-weight:600}
+.pj-what{margin:-6px 0 0;font-size:14px;color:#e6efe8}
+.pj-card{background:#fff;color:#262626;border:1px solid #e6e2d6;border-radius:6px 6px 10px 10px;padding:14px;box-shadow:0 3px 10px rgba(0,0,0,0.12)}
+.pj-card.pj-c1{background:#e1ebfa;border-color:#b6cdee}.pj-card.pj-c2{background:#fbefc6;border-color:#ead38a}.pj-card.pj-c3{background:#dcf0df;border-color:#a9d5b1}
+.pj-card h3{margin:0 0 6px;font-size:16px;line-height:1.3;font-weight:800;color:#262626}
+.pj-card p{margin:0;font-size:14.5px;line-height:1.45}
+.pj-meta{display:flex;flex-wrap:wrap;gap:6px 10px;align-items:center;margin-top:10px;font-size:13px;color:#565656}
+.pj-near{font-weight:700;color:#262626}
+.pj-biz{font-weight:800}
+.pj-jc{color:#b8861a}.pj-mf{color:#a3367a}.pj-tc{color:#2f5fa8}.pj-ct,.pj-xx{color:#6b6b6b}
+.pj-tag{display:inline-block;font-weight:800;font-size:12.5px;padding:2px 9px;border-radius:10px;white-space:nowrap}
+.pj-you{background:#e8be35;color:#262626;box-shadow:0 0 0 1.5px #262626 inset}
+.pj-oth{background:#e9ecef;color:#262626;white-space:normal}
+.pj-wk{background:#dcefe1;color:#1d4429}
+.pj-where{font-size:12.5px;color:#565656;margin-top:6px;overflow-wrap:anywhere}
+.pj-empty{font-size:14px;color:#e6efe8;padding:6px 2px;margin:0}
+.pj-aside{background:#faf9f6;color:#262626;border-radius:12px}
+.pj-aside summary{cursor:pointer;padding:14px 16px;font-weight:800;min-height:44px}
+.pj-shelf{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:10px;padding:0 16px 16px;font-size:14px}
+.pj-shelf div{padding:8px 0;border-top:1px solid #eee9dc}
+.pj-shelf b{display:block}
+.pj-shelf .pj-empty{color:#6b6b65}
+.pj-note{font-size:13px;color:#e6efe8;margin:0}
+@media(max-width:1000px){.pj-rails{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:600px){.pj-rails{grid-template-columns:minmax(0,1fr)}.pj-bar .pj-me{margin-left:0}}
 .t-facts span{color:#6b6b65;font-size:13px}
 .t-facts strong{font-size:17px}
 .t-top{margin-top:10px}
