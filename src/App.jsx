@@ -195,10 +195,11 @@ function ShopsView(){
 }
 // Projects: Kevin's project list as a board, read fresh each time from the "Projects" tab of the order sheet.
 const PJ_STAGES=[
- {k:'idea',n:'Ideas',w:'Thought about, not started'},
- {k:'make',n:'Being made',w:'Work under way'},
- {k:'wait',n:'Waiting',w:'Stopped for a decision or a reply'},
- {k:'run',n:'Running',w:'Live, with small things left'}];
+ {k:'idea',n:'Ideas, not started',w:'Thought about, not begun yet'},
+ {k:'make',n:'Working on now',w:'Under way, including ones waiting on you'},
+ {k:'wait',n:'Waiting on others',w:'Stopped until someone else replies or acts'},
+ {k:'run',n:'Done and in use',w:'Up and running; small things may be left'},
+ {k:'aside',n:'Paused or finished',w:'On hold, shelved or completed'}];
 const PJ_BIZ_ORDER=["Jack's Crackers",'Matilda family','Three Cats','Personal / admin'];
 const PJ_BIZ_CLASS={"jack's crackers":'jc','matilda family':'mf','three cats':'tc','personal / admin':'ct'};
 const PJ_CLOSE={'early days':1,'midway':2,'nearly there':3};
@@ -209,7 +210,8 @@ function pjStage(p){
  if(['done','parked','shelved','inactive','finished','cancelled','canceled'].includes(s))return 'aside';
  if((s==='active'||s==='in process')&&/^parked/i.test(String(p.next||'').trim()))return 'aside';
  if(s==='idea')return 'idea';
- if(s==='waiting')return 'wait';
+ // Waiting on others means someone outside; a Waiting row that waits on Kevin is his to work on now.
+ if(s==='waiting')return pjLow(p.waitingOn)==='you'?'make':'wait';
  if(s==='live'||s==='running')return 'run';
  return 'make';
 }
@@ -218,18 +220,19 @@ const pjDay=s=>{const m=String(s||'').match(/^(\d{4})-(\d{2})-(\d{2})/);return m
 const pjShort=s=>{const d=pjDay(s);return d?d.toLocaleDateString('en-US',{month:'short',day:'numeric'}):String(s||'');};
 const pjMine=p=>pjLow(p.waitingOn)==='you';
 function pjReadView(){try{const v=JSON.parse(localStorage.getItem(PJ_VIEW_KEY)||'{}');return {biz:typeof v.biz==='string'?v.biz:'ALL',onlyMe:!!v.onlyMe};}catch(e){return {biz:'ALL',onlyMe:false};}}
-function ProjectCard({p,sunday}){
- const close=PJ_CLOSE[pjLow(p.closeness)]||0,day=pjDay(p.last),week=!!(day&&day>=sunday),mine=pjMine(p);
- const other=!mine&&p.waitingOn&&pjLow(p.waitingOn)!=='nobody';
+const pjWho=p=>{const w=String(p.waitingOn||'').trim();return w&&pjLow(w)!=='nobody'&&pjLow(w)!=='you'?w:'';};
+function ProjectCard({p,sunday,stage}){
+ const close=PJ_CLOSE[pjLow(p.closeness)]||0,day=pjDay(p.last),week=!!(day&&day>=sunday),mine=pjMine(p),who=pjWho(p);
+ const statusWord=stage==='aside'?(pjLow(p.status)==='active'||pjLow(p.status)==='in process'?'Parked':p.status):(!pjKnownStatus(p.status)?(p.status||'No status yet'):'');
  return <article className={'pj-card'+(close?' pj-c'+close:'')}>
   <h3>{p.name}</h3>
-  {p.next&&<p>{p.next}</p>}
+  {stage==='wait'?<p className="pj-wait"><strong>{who?'Waiting for '+who+':':'Waiting:'}</strong> {p.next||'no detail given yet'}</p>:p.next&&<p>{p.next}</p>}
   <div className="pj-meta">
    {close>0&&<span className="pj-near">{p.closeness}</span>}
    {p.business&&<span className={'pj-biz pj-'+(PJ_BIZ_CLASS[pjLow(p.business)]||'xx')}>{p.business}</span>}
-   {!pjKnownStatus(p.status)&&<span className="pj-tag pj-oth">{p.status||'No status yet'}</span>}
-   {mine&&<span className="pj-tag pj-you">Your move</span>}
-   {other&&<span className="pj-tag pj-oth">Waiting on {p.waitingOn}</span>}
+   {statusWord&&<span className="pj-tag pj-oth">{statusWord}</span>}
+   {mine&&stage!=='aside'&&<span className="pj-tag pj-you">Your move</span>}
+   {who&&stage!=='wait'&&stage!=='aside'&&<span className="pj-tag pj-oth">Waiting for {who}</span>}
    {week&&<span className="pj-tag pj-wk">Moved this week</span>}
    {p.last&&<span>Last moved {pjShort(p.last)}</span>}
   </div>
@@ -251,19 +254,19 @@ function ProjectsBoard({list,view,setView,today}){
  const inBiz=p=>biz==='ALL'||p.business===biz;
  const live=list.filter(p=>pjStage(p)!=='aside'&&inBiz(p)),need=live.filter(pjMine);
  const order=(a,b)=>((PJ_CLOSE[pjLow(b.closeness)]||0)-(PJ_CLOSE[pjLow(a.closeness)]||0))||((pjDay(b.last)||0)-(pjDay(a.last)||0));
- const aside=list.filter(p=>pjStage(p)==='aside'&&inBiz(p)).sort((a,b)=>(pjDay(b.last)||0)-(pjDay(a.last)||0));
+ const byDate=(a,b)=>(pjDay(b.last)||0)-(pjDay(a.last)||0);
  return <div className="today pj">
   <div className="pj-top"><h2 className="t-hello">Projects</h2>
-   <div className="pj-tally"><div><b>{need.length}</b><span>your move next</span></div><div><b>{live.length-need.length}</b><span>with others or running</span></div><div><b>{live.filter(p=>{const d=pjDay(p.last);return d&&d>=sunday;}).length}</b><span>moved this week</span></div></div></div>
+   <div className="pj-tally"><div><b>{need.length}</b><span>your move next</span></div><div><b>{live.filter(p=>pjStage(p)==='wait').length}</b><span>waiting on others</span></div><div><b>{live.filter(p=>{const d=pjDay(p.last);return d&&d>=sunday;}).length}</b><span>moved this week</span></div></div></div>
   <div className="pj-bar" role="toolbar" aria-label="Filter the board">
    {['ALL',...bizList].map(b=><button key={b} type="button" aria-pressed={biz===b} onClick={()=>setView(v=>({...v,biz:b}))}>{b==='ALL'?'All':b}</button>)}
    <button type="button" className="pj-me" aria-pressed={view.onlyMe} onClick={()=>setView(v=>({...v,onlyMe:!v.onlyMe}))}>Only my moves</button>
   </div>
   <div className="pj-key"><span>Card color shows how close each project is to done:</span><span><i className="pj-k1"/>Early days</span><span><i className="pj-k2"/>Midway</span><span><i className="pj-k3"/>Nearly there</span></div>
-  <div className="pj-rails">{PJ_STAGES.map(st=>{let items=live.filter(p=>pjStage(p)===st.k);if(view.onlyMe)items=items.filter(pjMine);items=[...items].sort(order);
-   return <section className="pj-rail" key={st.k} aria-label={st.n}><h3>{st.n}<small>{items.length}</small></h3><p className="pj-what">{st.w}</p>{items.length?items.map((p,i)=><ProjectCard key={p.name+':'+i} p={p} sunday={sunday}/>):<p className="pj-empty">Nothing here.</p>}</section>;})}</div>
-  <details className="pj-aside"><summary>Finished and set aside ({aside.length})</summary><div className="pj-shelf">{aside.length?aside.map((p,i)=><div key={p.name+':'+i}><b>{p.name}</b>{[pjLow(p.status)==='active'||pjLow(p.status)==='in process'?'Parked':p.status,p.business,pjShort(p.last)].filter(Boolean).join(' · ')}{p.next&&<><br/>{p.next}</>}</div>):<p className="pj-empty">Nothing here.</p>}</div></details>
-  <p className="pj-note">From the Projects tab of your order sheet. Change a row there and the board shows it the next time you open Projects.</p>
+  <div className="pj-groups">{PJ_STAGES.map(st=>{let items=list.filter(p=>inBiz(p)&&pjStage(p)===st.k);if(view.onlyMe&&st.k!=='aside')items=items.filter(pjMine);items=[...items].sort(st.k==='aside'?byDate:order);
+   return <details className="pj-group" key={st.k} open={st.k==='make'}><summary><span className="pj-gname">{st.n}</span><small>{items.length}</small><span className="pj-what">{st.w}</span></summary>
+    <div className="pj-cards">{items.length?items.map((p,i)=><ProjectCard key={p.name+':'+i} p={p} sunday={sunday} stage={st.k}/>):<p className="pj-empty">Nothing here.</p>}</div></details>;})}</div>
+  <p className="pj-note">Tap a group's name to open or fold it. From the Projects tab of your order sheet: change a row there and the board shows it the next time you open Projects.</p>
  </div>;
 }
 const ORDER_MAIN=['Red Wine','White Wine','Tomato Basil','Garlic Herb','Buttermilk Bacon','Lavender Rosemary','Cracked Pepper & Sage','Spicy Chocolate Mint','Chocolate Graham','Graham Crackers'];
@@ -885,15 +888,21 @@ body .ab-lbl{font-size:14px}body .chip-lbl{color:var(--tx)}
 .pj-key{display:flex;flex-wrap:wrap;gap:6px 16px;align-items:center;font-size:14px;color:#e6efe8}
 .pj-key i{display:inline-block;width:16px;height:16px;border-radius:4px;vertical-align:-3px;margin-right:6px;border:1.5px solid}
 .pj-k1{background:#e1ebfa;border-color:#b6cdee}.pj-k2{background:#fbefc6;border-color:#ead38a}.pj-k3{background:#dcf0df;border-color:#a9d5b1}
-.pj-rails{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:16px;align-items:start}
-.pj-rail{display:flex;flex-direction:column;gap:12px;min-width:0}
-.pj-rail h3{color:#fff;font-size:22px;display:flex;align-items:baseline;gap:8px;padding-bottom:8px;border-bottom:5px solid rgba(255,255,255,0.35);margin:0}
-.pj-rail h3 small{font-size:14px;color:#e6efe8;font-weight:600}
-.pj-what{margin:-6px 0 0;font-size:14px;color:#e6efe8}
+.pj-groups{display:flex;flex-direction:column;gap:10px}
+.pj-group{border-bottom:1px solid rgba(255,255,255,0.25)}
+.pj-group>summary{list-style:none;cursor:pointer;display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 10px;padding:10px 0 12px;min-height:44px;color:#fff}
+.pj-group>summary::-webkit-details-marker{display:none}
+.pj-group>summary::before{content:"▸";font-size:18px;width:16px;color:#e8be35;transition:transform 0.15s}
+.pj-group[open]>summary::before{transform:rotate(90deg)}
+.pj-gname{font-size:22px;font-weight:800}
+.pj-group>summary small{font-size:15px;color:#e6efe8;font-weight:700}
+.pj-group>summary .pj-what{flex-basis:100%;margin:0 0 0 26px;font-size:14px;color:#e6efe8}
+.pj-cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:12px;align-items:start;padding:0 0 16px}
 .pj-card{background:#fff;color:#262626;border:1px solid #e6e2d6;border-radius:6px 6px 10px 10px;padding:14px;box-shadow:0 3px 10px rgba(0,0,0,0.12)}
 .pj-card.pj-c1{background:#e1ebfa;border-color:#b6cdee}.pj-card.pj-c2{background:#fbefc6;border-color:#ead38a}.pj-card.pj-c3{background:#dcf0df;border-color:#a9d5b1}
 .pj-card h3{margin:0 0 6px;font-size:16px;line-height:1.3;font-weight:800;color:#262626}
 .pj-card p{margin:0;font-size:14.5px;line-height:1.45}
+.pj-card .pj-wait strong{color:#1d4429}
 .pj-meta{display:flex;flex-wrap:wrap;gap:6px 10px;align-items:center;margin-top:10px;font-size:13px;color:#565656}
 .pj-near{font-weight:700;color:#262626}
 .pj-biz{font-weight:800}
@@ -904,15 +913,8 @@ body .ab-lbl{font-size:14px}body .chip-lbl{color:var(--tx)}
 .pj-wk{background:#dcefe1;color:#1d4429}
 .pj-where{font-size:12.5px;color:#565656;margin-top:6px;overflow-wrap:anywhere}
 .pj-empty{font-size:14px;color:#e6efe8;padding:6px 2px;margin:0}
-.pj-aside{background:#faf9f6;color:#262626;border-radius:12px}
-.pj-aside summary{cursor:pointer;padding:14px 16px;font-weight:800;min-height:44px}
-.pj-shelf{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:10px;padding:0 16px 16px;font-size:14px}
-.pj-shelf div{padding:8px 0;border-top:1px solid #eee9dc}
-.pj-shelf b{display:block}
-.pj-shelf .pj-empty{color:#6b6b65}
 .pj-note{font-size:13px;color:#e6efe8;margin:0}
-@media(max-width:1000px){.pj-rails{grid-template-columns:repeat(2,minmax(0,1fr))}}
-@media(max-width:600px){.pj-rails{grid-template-columns:minmax(0,1fr)}.pj-bar .pj-me{margin-left:0}}
+@media(max-width:600px){.pj-cards{grid-template-columns:minmax(0,1fr)}.pj-bar .pj-me{margin-left:0}}
 .t-facts span{color:#6b6b65;font-size:13px}
 .t-facts strong{font-size:17px}
 .t-top{margin-top:10px}
