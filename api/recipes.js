@@ -29,7 +29,7 @@ export default async function handler(req, res) {
   const ids = [...new Set(String((req.query && req.query.ids) || "").split(",").map((s) => s.trim()).filter((s) => /^\d{1,9}$/.test(s)))].slice(0, MAX_RECIPES);
   if (!ids.length) return res.status(200).json({ success: false, error: "No recipes asked for." });
 
-  const names = new Set(), seenRecipe = new Set(), detail = new Map(), read = [], failed = [];
+  const names = new Set(), subNames = new Set(), seenRecipe = new Set(), detail = new Map(), read = [], failed = [];
   let subCount = 0;
   async function readRecipe(id, depth, top) {
     if (seenRecipe.has(id) || depth > MAX_DEPTH) return;
@@ -38,14 +38,20 @@ export default async function handler(req, res) {
     try { list = ingredientsOf(await getJson(base, `/v1/recipes/${id}/recipe_ingredients`)); }
     catch (e) { if (top) failed.push(id); return; }
     if (top) read.push({ id, count: list.length }); else subCount++;
-    list.forEach((x) => { if (x.name) names.add(String(x.name)); });
     // An ingredient made from another recipe (a cracker base, a topping) is a sub-recipe: read its ingredients too.
     const ingIds = [...new Set(list.map((x) => x.ingredient_id).filter((v) => /^\d{1,9}$/.test(String(v))).map(String))].filter((i) => !detail.has(i));
     await inBatches(ingIds, async (i) => {
       try { const d = await getJson(base, `/v1/ingredients/${i}`); detail.set(i, (d && d.ingredient) || d || {}); }
       catch (e) { detail.set(i, {}); }
     });
-    const subs = list.map((x) => detail.get(String(x.ingredient_id)) || {}).filter((g) => g.subrecipe && /^\d{1,9}$/.test(String(g.recipe_id))).map((g) => String(g.recipe_id));
+    // A bought ingredient's name is kept for matching to SOS. A sub-recipe's own name is not (it isn't
+    // bought); its ingredients are read instead, all the way down.
+    const subs = [];
+    list.forEach((x) => {
+      const g = detail.get(String(x.ingredient_id)) || {};
+      if (g.subrecipe && /^\d{1,9}$/.test(String(g.recipe_id))) { subs.push(String(g.recipe_id)); if (x.name) subNames.add(String(x.name)); }
+      else if (x.name) names.add(String(x.name));
+    });
     for (const s of subs) await readRecipe(s, depth + 1, false);
   }
   try {
@@ -54,5 +60,5 @@ export default async function handler(req, res) {
     return res.status(200).json({ success: false, error: "ReciPal couldn't be read just now." });
   }
   if (!read.length) return res.status(200).json({ success: false, error: "ReciPal couldn't be read just now.", failed });
-  return res.status(200).json({ success: true, recipesRead: read.length, failed, subRecipes: subCount, names: [...names] });
+  return res.status(200).json({ success: true, recipesRead: read.length, failed, subRecipes: subCount, subRecipeNames: [...subNames], names: [...names] });
 }
