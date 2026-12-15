@@ -79,34 +79,62 @@ function isSupply(x){
 }
 const isPackaging=x=>x.category==='ZZ-Supplies'||/label|bags?\b|box|pouch|sticker|tissue|packaging|^\d+x\d+x\d+/i.test(supName(x.name));
 const supCount=n=>typeof n!=='number'||!isFinite(n)?'':n<0?'No usable count in SOS':'SOS count: '+displayNumber(Math.round(n*100)/100);
+// Automatic hiding (Kevin, Dec 15): an ingredient that no active recipe in ReciPal uses, and a label or
+// package whose name starts with a flavor that isn't turned on, go under Hidden on their own, with the reason.
+// Kevin's own Hide always wins, and Bring back keeps an item showing for good.
+const supKey=n=>supName(n).toLowerCase().replace(/&/g,' and ').replace(/[^a-z0-9]+/g,' ').trim();
+const FLAVOR_WORD_SKIP=new Set(['crackers','cracker','and','the','of']);
+const flavorWords=f=>supKey(f).split(' ').filter(w=>w&&!FLAVOR_WORD_SKIP.has(w));
+function activeRecipes(workspace){
+ const rows=workspace?.data?.plan?workspace.data.plan.filter(r=>shown(workspace.data,r.flavor)):null;
+ if(!rows)return null;
+ const ids=[];rows.forEach(r=>{const hit=recipeForSize(r.flavor,r.batchSize);const id=hit.id||recipesFor(r.flavor)[0]?.recipeId;if(id&&!ids.includes(id))ids.push(id);});
+ return {flavors:rows.map(r=>r.flavor),ids};
+}
 function readSupMarks(){try{return JSON.parse(localStorage.getItem(SUP_KEY)||'{}')||{};}catch(e){return {};}}
-function SuppliesView(){
- const [data,setData]=useState(null),[err,setErr]=useState(''),[marks,setMarks]=useState({}),[find,setFind]=useState(''),[msg,setMsg]=useState('');
+function SuppliesView({workspace}){
+ const [data,setData]=useState(null),[err,setErr]=useState(''),[marks,setMarks]=useState({}),[find,setFind]=useState(''),[msg,setMsg]=useState(''),[rp,setRp]=useState(null);
+ const active=activeRecipes(workspace),idsKey=active?active.ids.join(','):'';
+ useEffect(()=>{if(!idsKey)return;setRp({loading:true});fetch('/api/recipes?ids='+idsKey).then(r=>r.json()).then(r=>setRp(r.success?{ok:true,...r}:{error:r.notSetUp?'notset':'fail'})).catch(()=>setRp({error:'fail'}));},[idsKey]);
  useEffect(()=>{fetch('/api/supplies').then(r=>r.json()).then(r=>{if(!r.success){setErr(r.notReady?'The supplies list isn’t set up yet.':'Your supplies couldn’t be read right now.');return;}setData(r);setMarks(r.shared?(r.marks||{}):readSupMarks());}).catch(()=>setErr('Your supplies couldn’t be read right now. Try again in a minute.'));},[]);
  function mark(id,change){
   const before=marks,next={...marks,[id]:{...(marks[id]||{}),...change}},m=next[id];
-  if(!m.low&&!m.hidden)delete next[id];
+  if(!m.low&&!m.hidden&&!m.keep)delete next[id];
   setMarks(next);setMsg('');
-  if(data.shared){fetch('/api/supplies',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id,low:!!m.low,hidden:!!m.hidden})}).then(r=>r.json()).then(r=>{if(!r.success){setMsg('That change wasn’t saved. Try again.');setMarks(before);}}).catch(()=>{setMsg('That change wasn’t saved. Try again.');setMarks(before);});}
+  if(data.shared){fetch('/api/supplies',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id,low:!!m.low,hidden:!!m.hidden,keep:!!m.keep})}).then(r=>r.json()).then(r=>{if(!r.success){setMsg('That change wasn’t saved. Try again.');setMarks(before);}}).catch(()=>{setMsg('That change wasn’t saved. Try again.');setMarks(before);});}
   else{try{localStorage.setItem(SUP_KEY,JSON.stringify(next));}catch(e){}}
  }
  if(err)return <section className="t-card"><p className="t-muted">{err}</p></section>;
  if(!data)return <section className="t-card"><p className="t-muted">Loading your supplies…</p></section>;
  const items=data.items.filter(isSupply).map(x=>({...x,id:String(x.id),name:supName(x.name)})).sort((a,b)=>a.name.toLowerCase().localeCompare(b.name.toLowerCase()));
- const low=items.filter(x=>marks[x.id]?.low),shown=items.filter(x=>!marks[x.id]?.hidden),hidden=items.filter(x=>marks[x.id]?.hidden);
+ // Which items the active recipes and turned-on flavors leave out.
+ const used=rp?.ok?new Set(rp.names.map(supKey)):null;
+ const ingredientsMatched=used?items.filter(x=>!isPackaging(x)&&used.has(supKey(x.name))).length:0;
+ const recipeHide=used&&ingredientsMatched>=5;
+ const onWords=new Set((active?.flavors||[]).flatMap(flavorWords));
+ const offWords=new Set(Object.keys(KITCHEN_BATCH_SIZES).concat(FLAVORS).filter(f=>!(active?.flavors||[]).some(a=>supKey(a)===supKey(f))).flatMap(flavorWords).filter(w=>!onWords.has(w)));
+ const autoWhy=x=>{if(marks[x.id]?.keep)return '';
+  if(isPackaging(x)){if(!active)return '';const first=supKey(x.name).split(' ')[0];return offWords.has(first)?'Flavor not turned on':'';}
+  return recipeHide&&!used.has(supKey(x.name))?'Not in any active recipe':'';};
+ const low=items.filter(x=>marks[x.id]?.low),hidden=items.filter(x=>marks[x.id]?.hidden),auto=items.filter(x=>!marks[x.id]?.hidden&&autoWhy(x)),shown=items.filter(x=>!marks[x.id]?.hidden&&!autoWhy(x));
+ const unmatched=used?[...new Set(rp.names.map(supName))].filter(n=>!items.some(x=>supKey(x.name)===supKey(n))).sort():[];
  const q=find.trim().toLowerCase(),match=x=>!q||x.name.toLowerCase().includes(q);
  const groups=[['Ingredients',shown.filter(x=>!isPackaging(x)&&match(x))],['Packaging and labels',shown.filter(x=>isPackaging(x)&&match(x))]];
  const copy=()=>{const text=low.map(x=>x.name).join('\n');(navigator.clipboard?navigator.clipboard.writeText(text):Promise.reject()).then(()=>setMsg('Copied the To order list.')).catch(()=>setMsg('Copying didn’t work on this device.'));};
  const row=x=>{const on=!!marks[x.id]?.low;return <div className="sup-row" key={x.id}><div className="sup-name"><strong>{x.name}</strong>{supCount(x.onHand)&&<small>{supCount(x.onHand)}</small>}</div><div className="sup-acts"><button className={'sup-low'+(on?' on':'')} aria-pressed={on} onClick={()=>mark(x.id,{low:!on})}>{on?'✓ Running low':'Running low'}</button><button className="t-link sup-hide" onClick={()=>mark(x.id,{hidden:true,low:false})} aria-label={'Hide '+x.name}>Hide</button></div></div>;};
  return <>
  {!data.shared&&<p className="to-test">Practice copy: this list is how SOS looked this morning, and your ticks and hides are saved on this phone or iPad only.</p>}
+ <p className="sup-recipal">{!rp||rp.loading?'Reading your active recipes in ReciPal…':rp.error==='notset'?'ReciPal isn’t connected to this copy yet, so nothing is hidden automatically.':rp.error?'ReciPal couldn’t be read just now, so nothing is hidden automatically.':!recipeHide?'Read '+rp.recipesRead+' active recipes from ReciPal, but their ingredient names didn’t match SOS, so no ingredients are hidden automatically.':'Read '+rp.recipesRead+' active recipes from ReciPal'+(rp.subRecipes?' and '+rp.subRecipes+' recipes inside them':'')+'. Ingredients they don’t use are under Hidden.'}</p>
  <section className="t-card"><div className="t-head"><h3>To order ({low.length})</h3>{low.length>0&&<button className="t-link" onClick={copy}>Copy list</button>}</div>
   {!low.length&&<p className="t-muted">Nothing here yet. Tap Running low on anything you need to buy.</p>}
   {low.map(x=><div className="sup-row" key={x.id}><div className="sup-name"><strong>{x.name}</strong></div><button className="t-link sup-hide" onClick={()=>mark(x.id,{low:false})}>Remove</button></div>)}
   {msg&&<p className="t-muted" role="status">{msg}</p>}</section>
  <input className="t-search" type="search" placeholder="Find an ingredient or supply" value={find} onChange={e=>setFind(e.target.value)} aria-label="Find an ingredient or supply"/>
  {groups.map(([title,list])=><section className="t-card" key={title}><div className="t-head"><h3>{title}</h3></div>{!list.length&&<p className="t-muted">{q?'Nothing matches that.':'Nothing to show.'}</p>}{list.map(row)}</section>)}
- {hidden.length>0&&<details className="t-card sup-hidden"><summary>Hidden items ({hidden.length})</summary>{hidden.map(x=><div className="sup-row" key={x.id}><div className="sup-name"><strong>{x.name}</strong></div><button className="t-link sup-hide" onClick={()=>mark(x.id,{hidden:false})}>Bring back</button></div>)}</details>}
+ {(hidden.length+auto.length)>0&&<details className="t-card sup-hidden"><summary>Hidden items ({hidden.length+auto.length})</summary>
+  {hidden.map(x=><div className="sup-row" key={x.id}><div className="sup-name"><strong>{x.name}</strong><small>Hidden by you</small></div><button className="t-link sup-hide" onClick={()=>mark(x.id,{hidden:false})}>Bring back</button></div>)}
+  {auto.map(x=><div className="sup-row" key={x.id}><div className="sup-name"><strong>{x.name}</strong><small>{autoWhy(x)}</small></div><button className="t-link sup-hide" onClick={()=>mark(x.id,{keep:true})}>Bring back</button></div>)}</details>}
+ {unmatched.length>0&&<details className="t-card sup-hidden"><summary>In your recipes but not found in SOS by that name ({unmatched.length})</summary><p className="t-muted">These ReciPal ingredients don’t match an SOS item name exactly, so they may need matching once.</p>{unmatched.map(n=><div className="sup-row" key={n}><div className="sup-name"><strong>{n}</strong></div></div>)}</details>}
  </>;
 }
 function RecipeList(){
@@ -710,7 +738,7 @@ function Dashboard({workspace,onKitchen,onHelper}){
  {area==='shops'&&<ShopsView/>}
  {area==='kitchen'&&<div className="today"><h2 className="t-hello">Kitchen</h2>
   <ViewSwitch label="Kitchen view" value={kitchenView} onPick={setKitchenView} options={[['supplies','Supplies'],['recipes','Recipes']]}/>
-  {kitchenView==='supplies'?<SuppliesView/>:<RecipeList/>}
+  {kitchenView==='supplies'?<SuppliesView workspace={workspace}/>:<RecipeList/>}
   <section className="t-card"><div className="t-head"><h3>Helper screens</h3></div><p className="t-muted">For anyone helping in the kitchen. Each one has a button to come back here.</p><div className="t-bake"><button className="t-gold" onClick={()=>onHelper('baker')}>Kitchen: log a completed bake</button><button className="t-link" onClick={()=>onHelper('bagger')}>Bag Construction: log empty bags made</button></div></section></div>}
  {area==='projects'&&<ProjectsView/>}
  <p className="helper-links">Helper screens: <button className="t-link" onClick={()=>onHelper('baker')}>Kitchen</button> · <button className="t-link" onClick={()=>onHelper('bagger')}>Bag Construction</button></p>
@@ -1106,6 +1134,7 @@ body .ab-lbl{font-size:14px}body .chip-lbl{color:var(--tx)}
 .sup-low.on{background:#e8be35;border-color:#e8be35}
 .sup-hide{padding:0!important;font-size:14px}
 .sup-hidden summary{cursor:pointer;font-weight:700;padding:4px 0}
+.sup-recipal{color:rgba(255,255,255,0.85);font-size:15px;margin:0 0 4px}
 .pl-nav button{min-width:44px}
 .pl-range{color:#fff;font-size:18px;font-weight:700;margin:2px 0}
 .pl-note{background:#FAEEDA;color:#854F0B;border-radius:10px;padding:10px 12px;font-size:14px;margin:8px 0 0}

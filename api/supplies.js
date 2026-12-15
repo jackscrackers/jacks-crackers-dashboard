@@ -86,7 +86,7 @@ export default async function handler(req, res) {
     if (!/^\d{1,9}$/.test(id)) return res.status(200).json({ success: false, error: "That item couldn't be found." });
     if (!helper) return res.status(200).json({ success: false, shared: false });
     try {
-      const out = await askHelper(helper, { want: "supplyMark", id, low: b.low ? "1" : "0", hidden: b.hidden ? "1" : "0" });
+      const out = await askHelper(helper, { want: "supplyMark", id, low: b.low ? "1" : "0", hidden: b.hidden ? "1" : "0", keep: b.keep ? "1" : "0" });
       if (out && out.success) return res.status(200).json({ success: true, shared: true });
       return res.status(200).json({ success: false, shared: false, error: (out && out.error) || "The mark wasn't saved." });
     } catch (e) {
