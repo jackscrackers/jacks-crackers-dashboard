@@ -92,8 +92,14 @@ function activeRecipes(workspace){
  return {flavors:rows.map(r=>r.flavor),ids};
 }
 function readSupMarks(){try{return JSON.parse(localStorage.getItem(SUP_KEY)||'{}')||{};}catch(e){return {};}}
+const SUP_OPEN_KEY='jc-supplies-open-v1';
+function readSupOpen(){try{return JSON.parse(localStorage.getItem(SUP_OPEN_KEY)||'{}')||{};}catch(e){return {};}}
+function SupFold({id,title,count,open,setOpen,children}){
+ return <details className="t-card sup-hidden" open={!!open} onToggle={e=>{const now=e.currentTarget.open;if(now!==!!open)setOpen(id,now);}}><summary>{title} ({count})</summary>{children}</details>;
+}
 function SuppliesView({workspace}){
- const [data,setData]=useState(null),[err,setErr]=useState(''),[marks,setMarks]=useState({}),[find,setFind]=useState(''),[msg,setMsg]=useState(''),[rp,setRp]=useState(null);
+ const [data,setData]=useState(null),[err,setErr]=useState(''),[marks,setMarks]=useState({}),[find,setFind]=useState(''),[msg,setMsg]=useState(''),[rp,setRp]=useState(null),[openMap,setOpenMap]=useState(readSupOpen);
+ const setOpen=(id,v)=>setOpenMap(m=>{const n={...m,[id]:v};try{localStorage.setItem(SUP_OPEN_KEY,JSON.stringify(n));}catch(e){}return n;});
  const active=activeRecipes(workspace),idsKey=active?active.ids.join(','):'';
  useEffect(()=>{if(!idsKey)return;setRp({loading:true});fetch('/api/recipes?ids='+idsKey).then(r=>r.json()).then(r=>setRp(r.success?{ok:true,...r}:{error:r.notSetUp?'notset':'fail'})).catch(()=>setRp({error:'fail'}));},[idsKey]);
  useEffect(()=>{fetch('/api/supplies').then(r=>r.json()).then(r=>{if(!r.success){setErr(r.notReady?'The supplies list isn’t set up yet.':'Your supplies couldn’t be read right now.');return;}setData(r);setMarks(r.shared?(r.marks||{}):readSupMarks());}).catch(()=>setErr('Your supplies couldn’t be read right now. Try again in a minute.'));},[]);
@@ -125,17 +131,17 @@ function SuppliesView({workspace}){
  return <>
  {!data.shared&&<p className="to-test">Practice copy: this list is how SOS looked this morning, and your ticks and hides are saved on this phone or iPad only.</p>}
  <p className="sup-recipal">{!rp||rp.loading?'Reading your active recipes in ReciPal…':rp.error==='notset'?'ReciPal isn’t connected to this copy yet, so nothing is hidden automatically.':rp.error?'ReciPal couldn’t be read just now, so nothing is hidden automatically.':!recipeHide?'Read '+rp.recipesRead+' active recipes from ReciPal, but their ingredient names didn’t match SOS, so no ingredients are hidden automatically.':'Read '+rp.recipesRead+' active recipes from ReciPal'+(rp.subRecipes?' and '+rp.subRecipes+' recipes inside them':'')+'. Ingredients they don’t use are under Hidden.'}</p>
- <section className="t-card"><div className="t-head"><h3>To order ({low.length})</h3>{low.length>0&&<button className="t-link" onClick={copy}>Copy list</button>}</div>
+ {msg&&<p className="t-muted" role="status">{msg}</p>}
+ <SupFold id="order" title="To order" count={low.length} open={openMap.order} setOpen={setOpen}>{low.length>0&&<button className="t-link" onClick={copy}>Copy list</button>}
   {!low.length&&<p className="t-muted">Nothing here yet. Tap Running low on anything you need to buy.</p>}
-  {low.map(x=><div className="sup-row" key={x.id}><div className="sup-name"><strong>{x.name}</strong></div><button className="t-link sup-hide" onClick={()=>mark(x.id,{low:false})}>Remove</button></div>)}
-  {msg&&<p className="t-muted" role="status">{msg}</p>}</section>
+  {low.map(x=><div className="sup-row" key={x.id}><div className="sup-name"><strong>{x.name}</strong></div><button className="t-link sup-hide" onClick={()=>mark(x.id,{low:false})}>Remove</button></div>)}</SupFold>
  <input className="t-search" type="search" placeholder="Find an ingredient or supply" value={find} onChange={e=>setFind(e.target.value)} aria-label="Find an ingredient or supply"/>
- {groups.map(([title,list])=><section className="t-card" key={title}><div className="t-head"><h3>{title}</h3></div>{!list.length&&<p className="t-muted">{q?'Nothing matches that.':'Nothing to show.'}</p>}{list.map(row)}</section>)}
- {(hidden.length+auto.length)>0&&<details className="t-card sup-hidden"><summary>Hidden items ({hidden.length+auto.length})</summary>
+ {groups.map(([title,list])=><SupFold key={title} id={title} title={title} count={list.length} open={q?true:openMap[title]} setOpen={setOpen}>{!list.length&&<p className="t-muted">{q?'Nothing matches that.':'Nothing to show.'}</p>}{list.map(row)}</SupFold>)}
+ {(hidden.length+auto.length)>0&&<details className="t-card sup-hidden" open={!!openMap.hidden} onToggle={e=>{const now=e.currentTarget.open;if(now!==!!openMap.hidden)setOpen('hidden',now);}}><summary>Hidden items ({hidden.length+auto.length})</summary>
   {hidden.map(x=><div className="sup-row" key={x.id}><div className="sup-name"><strong>{x.name}</strong><small>Hidden by you</small></div><button className="t-link sup-hide" onClick={()=>mark(x.id,{hidden:false})}>Bring back</button></div>)}
   {auto.map(x=><div className="sup-row" key={x.id}><div className="sup-name"><strong>{x.name}</strong><small>{autoWhy(x)}</small></div><button className="t-link sup-hide" onClick={()=>mark(x.id,{keep:true})}>Bring back</button></div>)}</details>}
- {rp?.ok&&(rp.subRecipeNames||[]).length>0&&<details className="t-card sup-hidden"><summary>Recipes inside your recipes ({rp.subRecipeNames.length})</summary><p className="t-muted">Shop Book read the ingredients of each of these too, so what they use counts as used.</p>{[...rp.subRecipeNames].sort().map(n=><div className="sup-row" key={n}><div className="sup-name"><strong>{supName(n)}</strong></div></div>)}</details>}
- {unmatched.length>0&&<details className="t-card sup-hidden"><summary>In your recipes but not found in SOS by that name ({unmatched.length})</summary><p className="t-muted">These ReciPal ingredients don’t match an SOS item name exactly, so they may need matching once.</p><button className="t-link" onClick={()=>{const text=unmatched.join('\n');(navigator.clipboard?navigator.clipboard.writeText(text):Promise.reject()).then(()=>setMsg('Copied the list of unmatched ingredients.')).catch(()=>setMsg('Copying didn’t work on this device.'));}}>Copy this list</button>{msg&&<p className="t-muted" role="status">{msg}</p>}{unmatched.map(n=><div className="sup-row" key={n}><div className="sup-name"><strong>{n}</strong></div></div>)}</details>}
+ {rp?.ok&&(rp.subRecipeNames||[]).length>0&&<details className="t-card sup-hidden" open={!!openMap.subs} onToggle={e=>{const now=e.currentTarget.open;if(now!==!!openMap.subs)setOpen('subs',now);}}><summary>Recipes inside your recipes ({rp.subRecipeNames.length})</summary><p className="t-muted">Shop Book read the ingredients of each of these too, so what they use counts as used.</p>{[...rp.subRecipeNames].sort().map(n=><div className="sup-row" key={n}><div className="sup-name"><strong>{supName(n)}</strong></div></div>)}</details>}
+ {unmatched.length>0&&<details className="t-card sup-hidden" open={!!openMap.unmatched} onToggle={e=>{const now=e.currentTarget.open;if(now!==!!openMap.unmatched)setOpen('unmatched',now);}}><summary>In your recipes but not found in SOS by that name ({unmatched.length})</summary><p className="t-muted">These ReciPal ingredients don’t match an SOS item name exactly, so they may need matching once.</p><button className="t-link" onClick={()=>{const text=unmatched.join('\n');(navigator.clipboard?navigator.clipboard.writeText(text):Promise.reject()).then(()=>setMsg('Copied the list of unmatched ingredients.')).catch(()=>setMsg('Copying didn’t work on this device.'));}}>Copy this list</button>{msg&&<p className="t-muted" role="status">{msg}</p>}{unmatched.map(n=><div className="sup-row" key={n}><div className="sup-name"><strong>{n}</strong></div></div>)}</details>}
  </>;
 }
 function RecipeList(){
