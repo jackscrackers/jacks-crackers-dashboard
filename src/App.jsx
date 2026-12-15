@@ -132,17 +132,56 @@ function RecentBakes({workspace,standalone=false}){
  </section>;
 }
 function greeting(){const h=Number(new Intl.DateTimeFormat('en-US',{timeZone:'America/New_York',hour:'numeric',hourCycle:'h23'}).format(new Date()));return h<12?'Good morning, Kevin':h<17?'Good afternoon, Kevin':'Good evening, Kevin';}
-function BakeWeek({onView}){
- const [week,setWeek]=useState(null),[state,setState]=useState('loading');
- const load=useCallback(()=>{fetch('/api/week').then(r=>r.json()).then(r=>{if(r.success){setWeek(r);setState('ok');}else setState(r.notSetUp?'notset':'error');}).catch(()=>setState('error'));},[]);
+// Baking this week, with numbers (Dec 15, his ask): each night shows about how many bags it makes and how
+// many of that flavor customers are waiting on; the bottom shows what is still short after this week's
+// bakes and, when one fits, one idea for a swap. Numbers come from What needs baking (plus new items on
+// open orders). Bags per night = the batch size picked for that night on this device in Planning, else 40.
+// It only reads Bake Days; it never changes it. A flavor it can't match is shown plainly, without numbers.
+function splitFlavors(name,known){const t=(name||'').trim();if(!t)return [];if(known.has(flavorKey(t)))return [t];const parts=t.split(/\s+and\s+/i).map(x=>x.trim()).filter(Boolean);return parts.length>1?parts:[t];}
+function weekFigures(rows,plan,extras,todayKey,sizeOf){
+ const info=new Map();
+ (plan||[]).forEach(r=>info.set(flavorKey(r.flavor),{name:r.flavor,needed:typeof r.needed==='number'?r.needed:null,waiting:typeof r.waiting==='number'?r.waiting:null}));
+ (extras||[]).forEach(f=>{const k=flavorKey(f.flavor);if(!info.has(k))info.set(k,{name:f.flavor,needed:typeof f.stillToBake==='number'?f.stillToBake:null,waiting:typeof f.waiting==='number'?f.waiting:null});});
+ const known=new Set(info.keys()),left={};
+ info.forEach((v,k)=>{if(typeof v.needed==='number')left[k]=v.needed;});
+ const nights=rows.map(r=>{
+  if(r.noBake||!r.flavor)return {...r,parts:[]};
+  const bags=sizeOf(r),names=splitFlavors(r.flavor,known);
+  const parts=names.map(n=>{const k=flavorKey(n),v=info.get(k);return {name:n,key:k,known:!!v,bags:bags/names.length,owed:v?v.waiting:null,needed:v?v.needed:null};});
+  if(r.date>=todayKey)parts.forEach(p=>{if(p.key in left)left[p.key]-=p.bags;});
+  return {...r,bags,parts};
+ });
+ const short=Object.keys(left).filter(k=>left[k]>=1&&!SHORTBREAD.includes(info.get(k).name)).map(k=>({name:info.get(k).name,bags:Math.round(left[k])})).sort((a,b)=>b.bags-a.bags);
+ // One idea at most. First: a coming night bakes a flavor nobody is waiting on while another is short.
+ // Else: two coming nights are out of his usual flavor order.
+ let swap=null;const ahead=nights.filter(n=>n.date>todayKey&&n.parts.length===1&&n.parts[0].known);
+ const idle=ahead.find(n=>typeof n.parts[0].needed==='number'&&n.parts[0].needed<=0&&n.parts[0].name!==(short[0]||{}).name);
+ if(idle&&short.length)swap=`${idle.day}'s ${idle.parts[0].name} isn't needed for orders right now, and ${short[0].name} is about ${short[0].bags} bags short. You could bake ${short[0].name} that night instead.`;
+ if(!swap){for(let i=0;i<ahead.length&&!swap;i++)for(let j=i+1;j<ahead.length&&!swap;j++){const a=ahead[i].parts[0].name,b=ahead[j].parts[0].name;if(flavorStep(a)>flavorStep(b))swap=`${ahead[i].day}'s ${a} comes before ${ahead[j].day}'s ${b}. Swapping those two nights keeps your usual flavor order.`;}}
+ return {nights,short,swap};
+}
+function BakeWeek({onView,workspace}){
+ const [week,setWeek]=useState(null),[state,setState]=useState('loading'),[ids,setIds]=useState({});
+ const load=useCallback(()=>{fetch('/api/week').then(r=>r.json()).then(r=>{if(r.success){setWeek(r);setState('ok');
+  // Batch sizes picked in Planning are kept on this device by the night's calendar id; the planner read gives those ids.
+  const from=r.days[0].date,to=r.days[r.days.length-1].date;fetch(`/api/planner?from=${from}&to=${to}`).then(x=>x.json()).then(x=>{const m={};if(x&&x.success)(x.nights||[]).forEach(n=>{if(n&&n.id)m[n.date+'|'+(n.title||'').trim()]=n.id;});setIds(m);}).catch(()=>{});
+ }else setState(r.notSetUp?'notset':'error');}).catch(()=>setState('error'));},[]);
  useEffect(()=>{load();const visible=()=>{if(document.visibilityState==='visible')load();};document.addEventListener('visibilitychange',visible);return()=>document.removeEventListener('visibilitychange',visible);},[load]);
+ const items=useNewItems(workspace||{});
  const rows=state==='ok'?week.days.flatMap(d=>d.nights.filter(n=>!n.noBake).map((n,i)=>({...n,key:d.date+':'+i,day:d.label.split(',')[0],isToday:d.isToday}))):[];
+ const data=workspace&&workspace.data,plan=data?data.plan.filter(r=>shown(data,r.flavor)):null;
+ const onPage=new Set((plan||[]).map(r=>flavorKey(r.flavor))),extras=items?items.flavors.filter(f=>!onPage.has(flavorKey(f.flavor))):[];
+ const sizes=readSizes(),sizeOf=r=>{const id=ids[r.date+'|'+(r.title||'').trim()];return (id&&Number(sizes[id])>0)?Number(sizes[id]):USUAL_BATCH;};
+ const fig=plan&&state==='ok'?weekFigures(rows,plan,extras,week.today,sizeOf):null;
+ const line=n=>{if(!fig||!n.parts.length)return null;return n.parts.map((p,i)=><span key={i} className="t-fig">{n.parts.length>1?p.name+': ':''}{p.known?<>about {displayNumber(Math.round(p.bags))} bags{typeof p.owed==='number'?<> · {displayNumber(Math.round(p.owed))} owed on orders</>:null}</>:<>about {displayNumber(Math.round(p.bags))} bags · not in What needs baking yet</>}</span>);};
  return <section className="t-card"><div className="t-head"><h3>Baking this week</h3><small>from your Bake Days calendar</small></div>
  {state==='loading'&&<p className="t-muted">Loading Bake Days…</p>}
  {state==='notset'&&<p className="t-muted">The bake week isn't set up yet.</p>}
  {state==='error'&&<p className="t-muted">Bake Days couldn't be read right now. The rest of Today still works.</p>}
  {state==='ok'&&!rows.length&&<p className="t-muted">No bake nights on Bake Days this week.</p>}
- {rows.map(r=><div className={'t-row'+(r.isToday?' t-today':'')} key={r.key}><strong className="t-day">{r.isToday?'Tonight':r.day}</strong><span className="t-main">{r.noBake?'No bake':(r.flavor||'Flavor not set yet')}</span><span className="t-side">{r.start?r.start+(r.end?'–'+r.end:''):''}</span></div>)}
+ {rows.map((r,i)=>{const n=fig?fig.nights[i]:null;return <div className={'t-row t-wk'+(r.isToday?' t-today':'')} key={r.key}><strong className="t-day">{r.isToday?'Tonight':r.day}</strong><span className="t-main">{r.noBake?'No bake':(r.flavor||'Flavor not set yet')}{n&&line(n)}</span><span className="t-side">{r.start?r.start+(r.end?'–'+r.end:''):''}</span></div>;})}
+ {state==='ok'&&rows.length>0&&!fig&&workspace&&<p className="t-muted">{workspace.error?'Bag counts are unavailable right now; What needs baking couldn’t be read.':'Loading bag counts…'}</p>}
+ {fig&&<div className="t-sum"><p><strong>Still short after this week’s bakes:</strong> {fig.short.length?fig.short.slice(0,6).map(s=>`${s.name} ${displayNumber(s.bags)}`).join(' · ')+(fig.short.length>6?` · and ${fig.short.length-6} more`:''):'nothing. This week covers what customers are waiting on.'}</p>{fig.short.length>0&&<p className="t-muted">Bags, from What needs baking, after the bakes from today on.</p>}{fig.swap&&<p><strong>Idea:</strong> {fig.swap}</p>}</div>}
  {onView&&<button className="t-link" onClick={()=>onView('planning')}>Plan bakes ›</button>}
  </section>;
 }
@@ -162,7 +201,7 @@ function TodayView({workspace,onKitchen,onView}){
  const lastStatus=s=>s==='POSTED'?'Reached SOS':s==='ATTENTION'?'Needs attention':s==='LEGACY'?'Earlier bake':'Waiting for SOS';
  return <div className="today">
  <h2 className="t-hello">{greeting()}</h2>
- <BakeWeek onView={onView}/>
+ <BakeWeek onView={onView} workspace={workspace}/>
  <div className="t-pair">
  <section className="t-card"><div className="t-head"><h3>Recent orders</h3></div>{orderError&&<p className="t-muted">{orderError}</p>}{!orders&&!orderError&&<p className="t-muted">Loading orders…</p>}{orders?.length===0&&<p className="t-muted">No orders to show.</p>}{orders?.slice(0,3).map((o,i)=><div className="t-row" key={`${o.id}:${i}`}><span className="t-main">{o.customer}</span><span className="t-side">{o.status}</span></div>)}<button className="t-link" onClick={()=>onView('orders')}>All orders ›</button></section>
  <section className="t-card"><div className="t-head"><h3>To reply to</h3></div><p className="t-muted">Shop emails waiting on your answer will show here once email reading is added.</p></section>
@@ -857,6 +896,9 @@ body .ab-lbl{font-size:14px}body .chip-lbl{color:var(--tx)}
 .t-day{min-width:64px}
 .t-main{flex:1;font-weight:600}
 .t-side{color:#6b6b65;font-size:13px;text-align:right}
+.t-fig{display:block;font-weight:400;color:#4a4a44;font-size:13px;margin-top:2px}
+.t-sum{margin-top:10px;padding-top:10px;border-top:1px solid rgba(0,0,0,0.08);font-size:14px;line-height:1.5}
+.t-sum p{margin:0 0 6px}
 .t-today{background:rgba(232,190,53,0.18);margin:0 -8px;padding:9px 8px;border-radius:8px}
 .t-muted{color:#6b6b65;font-size:14px;line-height:1.5}
 .t-pair{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:12px}
