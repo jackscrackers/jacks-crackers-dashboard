@@ -533,7 +533,7 @@ function EventChip({e,day,view,canDrag,dragApi}){
  const ref=useRef(null);useHoldDrag(ref,canDrag,{type:'event',item:e,from:day},dragApi);
  return <div ref={ref} className={'pl-event'+(canDrag?' pl-drag':'')} title={e.title}><span>{e.title}</span>{view!=='month'&&e.start&&<small>{e.start}–{e.end}</small>}</div>;
 }
-function PlanningView({workspace}){
+function PlanningView({workspace,heading='Planning'}){
  const todayKey=nyKey(new Date());
  const [view,setView]=useState('week'),[showHidden,setShowHidden]=useState(false),[anchor,setAnchor]=useState(todayKey),[data,setData]=useState(null),[state,setState]=useState('loading'),[open,setOpen]=useState(null),[saved,setSaved]=useState(''),[drag,setDrag]=useState(null),[busy,setBusy]=useState(false),[undo,setUndo]=useState(null),[skips,setSkips]=useState(readSkips),[offer,setOffer]=useState(null),[preset,setPreset]=useState(''),[sizes,setSizes]=useState(readSizes);
  const dataRef=useRef(null),dragRef=useRef(null);dataRef.current=data;
@@ -578,7 +578,7 @@ function PlanningView({workspace}){
  const acceptOffer=async(n,size)=>{const sg=suggestions[n.id];if(!sg)return;setBusy(true);setSaved('');setUndo(null);const ok=await saveTitle(n.id,'Bake: '+sg.flavor);if(ok)saveSizes({...readSizes(),[n.id]:size});setBusy(false);setOffer(null);setSaved(ok?`Saved: ${dayName(n)} is now “Bake: ${sg.flavor}”, a batch of ${size}.`:'That didn’t save. Nothing was changed.');};
  const month=anchor.slice(0,7);
  return <div className="today planning">
- <h2 className="t-hello">Planning</h2>
+ {heading&&<h2 className="t-hello">{heading}</h2>}
  <div className="pl-bar">
  <div className="pl-seg" role="group" aria-label="Calendar view">{[['day','Day'],['week','Week'],['month','Month']].map(([k,l])=><button key={k} className={view===k?'on':''} aria-pressed={view===k} onClick={()=>setView(k)}>{l}</button>)}</div>
  <div className="pl-nav"><button onClick={()=>step(-1)} aria-label="Earlier">‹</button><button onClick={()=>setAnchor(todayKey)}>Today</button><button onClick={()=>step(1)} aria-label="Later">›</button></div>
@@ -610,20 +610,40 @@ function PlanningView({workspace}){
  {open&&<NightEditor night={open} preset={preset} live={!!data?.live} onClose={()=>{setOpen(null);setPreset('');}} onSaved={(id,t)=>{setPreset('');onSaved(id,t);}}/>}
  </div>;
 }
-function Dashboard({workspace,onKitchen}){
- const [view,setView]=useState('today'),[orders,setOrders]=useState(null),[orderError,setOrderError]=useState(''),[orderNote,setOrderNote]=useState('');
- useEffect(()=>{if(view!=='orders'||orders)return;loadOrders().then(r=>{setOrders(r.orders);const when=r.fromSos?syncedAt(r.synced):'';setOrderNote(r.fromSos?('Open or closed comes from SOS'+(when?', last updated '+when+'.':'.')):'Open or closed couldn’t be read from SOS just now, so these may be out of date.');}).catch(()=>setOrderError('Orders could not be loaded. No example orders are displayed.'));},[view,orders]);
- return <div className="content today-mode"><div className="form-hdr"><h2>Your bake overview</h2><p>See what is needed, then record what you actually made.</p></div><nav className="nav" aria-label="Dashboard views">{[['today','Today'],['planning','Planning'],['shops','Shops'],['order','Take an order'],['plan','What needs baking'],['inventory','Inventory'],['orders','Recent orders'],['bakes','Recent bakes'],['products','Products shown'],['projects','Projects']].map(([key,label])=><button key={key} className={'nav-btn '+(view===key?'active':'')} aria-current={view===key?'page':undefined} onClick={()=>setView(key)}>{label}</button>)}</nav>
- {view==='today'&&<TodayView workspace={workspace} onKitchen={onKitchen} onView={setView}/>}
- {view==='planning'&&<PlanningView workspace={workspace}/>}
- {view==='shops'&&<ShopsView/>}
- {view==='projects'&&<ProjectsView/>}
- {view==='order'&&<TakeOrderView/>}
- {view==='plan'&&<><h2 className="t-hello">What needs baking</h2><div className="dashboard-grid"><section><PlanView workspace={workspace} onKitchen={onKitchen}/></section><RecentBakes workspace={workspace}/></div></>}
- {view==='inventory'&&<><h2 className="t-hello">Inventory</h2><PlanView workspace={workspace} inventoryOnly/></>}
- {view==='bakes'&&<><h2 className="t-hello">Recent bakes</h2><RecentBakes workspace={workspace} standalone/></>}
- {view==='products'&&<><h2 className="t-hello">Products shown</h2><ProductVisibility workspace={workspace}/></>}
- {view==='orders'&&<><h2 className="t-hello">Recent orders</h2><section className="panel">{orderError&&<p role="alert">{orderError}</p>}{orders&&orderNote&&<p className="t-muted">{orderNote}</p>}{!orders&&!orderError&&<p>Loading orders…</p>}{orders?.length===0&&<p>No orders supplied by this view.</p>}{orders?.map((o,i)=><div className="order-row" key={`${o.id}:${i}`}><span>{o.id}</span><strong>{o.customer}</strong><span>{o.status}</span></div>)}</section></>}
+// Six areas (Kevin, Dec 15, plan version 2): Today, Bake, Orders, Shops, Kitchen, Projects.
+// Bake holds the calendar (old Planning) and What needs baking as two views, Recent bakes underneath,
+// and the Products shown setting behind a small link. Orders holds Take an order and the open and
+// recent order list. Stock by size sits on each flavor card under "Package quantities".
+const AREAS=[['today','Today'],['bake','Bake'],['orders','Orders'],['shops','Shops'],['kitchen','Kitchen'],['projects','Projects']];
+function ViewSwitch({label,value,options,onPick}){return <div className="pl-bar area-switch"><div className="pl-seg" role="group" aria-label={label}>{options.map(([k,l])=><button key={k} className={value===k?'on':''} aria-pressed={value===k} onClick={()=>onPick(k)}>{l}</button>)}</div></div>;}
+function OrderList({orders,fromSos}){
+ const row=(o,i)=><div className="order-row" key={`${o.id}:${i}`}><span>{o.id}</span><strong>{o.customer}</strong><span>{o.status}</span></div>;
+ if(!fromSos)return orders.map(row);
+ const open=orders.filter(o=>o.status!=='Closed'),closed=orders.filter(o=>o.status==='Closed');
+ return <><h3 className="order-group">Open ({open.length})</h3>{open.length?open.map(row):<p className="help">No open orders.</p>}
+ <h3 className="order-group">Recently closed</h3>{closed.length?closed.map(row):<p className="help">None to show.</p>}</>;
+}
+function Dashboard({workspace,onKitchen,onHelper}){
+ const [area,setArea]=useState('today'),[bakeView,setBakeView]=useState('what'),[orderView,setOrderView]=useState('take'),[settings,setSettings]=useState(false);
+ const [orders,setOrders]=useState(null),[orderError,setOrderError]=useState(''),[orderNote,setOrderNote]=useState(''),[fromSos,setFromSos]=useState(false);
+ const showList=area==='orders'&&orderView==='list';
+ useEffect(()=>{if(!showList||orders)return;loadOrders().then(r=>{setOrders(r.orders);setFromSos(!!r.fromSos);const when=r.fromSos?syncedAt(r.synced):'';setOrderNote(r.fromSos?('Open or closed comes from SOS'+(when?', last updated '+when+'.':'.')):'Open or closed couldn’t be read from SOS just now, so these may be out of date.');}).catch(()=>setOrderError('Orders could not be loaded. No example orders are displayed.'));},[showList,orders]);
+ // Links from Today still use the old names: 'planning' opens the Bake calendar, 'orders' the order list.
+ function go(key){if(key==='planning'){setArea('bake');setBakeView('when');}else if(key==='orders'){setArea('orders');setOrderView('list');}else if(key==='plan'){setArea('bake');setBakeView('what');}else setArea(key);window.scrollTo(0,0);}
+ return <div className="content today-mode"><div className="form-hdr"><h2>Your bake overview</h2><p>See what is needed, then record what you actually made.</p></div><nav className="nav" aria-label="Shop Book areas">{AREAS.map(([key,label])=><button key={key} className={'nav-btn '+(area===key?'active':'')} aria-current={area===key?'page':undefined} onClick={()=>go(key)}>{label}</button>)}</nav>
+ {area==='today'&&<TodayView workspace={workspace} onKitchen={onKitchen} onView={go}/>}
+ {area==='bake'&&<><div className="today"><h2 className="t-hello">Bake</h2><ViewSwitch label="Bake view" value={bakeView} onPick={setBakeView} options={[['what','What to bake'],['when','When to bake']]}/></div>
+  {bakeView==='when'?<PlanningView workspace={workspace} heading={null}/>:<section className="bake-what"><PlanView workspace={workspace} onKitchen={onKitchen}/></section>}
+  <RecentBakes workspace={workspace}/>
+  <div className="area-settings"><button className="t-link" onClick={()=>setSettings(v=>!v)}>{settings?'Hide settings':'Settings: which products show'}</button>{settings&&<ProductVisibility workspace={workspace}/>}</div></>}
+ {area==='orders'&&<><div className="today"><h2 className="t-hello">Orders</h2><ViewSwitch label="Orders view" value={orderView} onPick={setOrderView} options={[['take','Take an order'],['list','Open and recent']]}/></div>
+  {orderView==='take'?<TakeOrderView/>:<section className="panel">{orderError&&<p role="alert">{orderError}</p>}{orders&&orderNote&&<p className="t-muted">{orderNote}</p>}{!orders&&!orderError&&<p>Loading orders…</p>}{orders?.length===0&&<p>No orders supplied by this view.</p>}{orders&&orders.length>0&&<OrderList orders={orders} fromSos={fromSos}/>}</section>}</>}
+ {area==='shops'&&<ShopsView/>}
+ {area==='kitchen'&&<div className="today"><h2 className="t-hello">Kitchen</h2>
+  <section className="t-card"><p className="t-muted">Recipes and a supplies list will go here later. Nothing to do here yet.</p></section>
+  <section className="t-card"><div className="t-head"><h3>Helper screens</h3></div><p className="t-muted">For anyone helping in the kitchen. Each one has a button to come back here.</p><div className="t-bake"><button className="t-gold" onClick={()=>onHelper('baker')}>Kitchen: log a completed bake</button><button className="t-link" onClick={()=>onHelper('bagger')}>Bag Construction: log empty bags made</button></div></section></div>}
+ {area==='projects'&&<ProjectsView/>}
+ <p className="helper-links">Helper screens: <button className="t-link" onClick={()=>onHelper('baker')}>Kitchen</button> · <button className="t-link" onClick={()=>onHelper('bagger')}>Bag Construction</button></p>
  </div>;
 }
 async function sendSavedBake(){const payload=pendingBake();const result=await sendExistingBake();try{rememberReceipt(payload,result);}catch(e){}return result;}
@@ -996,6 +1016,12 @@ body .ab-lbl{font-size:14px}body .chip-lbl{color:var(--tx)}
 .pl-seg,.pl-nav{display:flex;gap:4px;background:rgba(255,255,255,0.12);padding:4px;border-radius:999px}
 .pl-seg button,.pl-nav button{background:transparent;border:0;color:#fff;font-weight:700;font-size:15px;padding:8px 16px;border-radius:999px;cursor:pointer;min-height:40px!important}
 .pl-seg button.on{background:#e8be35;color:#262626}
+.area-switch{margin:0 0 12px}
+.order-group{font-size:20px;margin:14px 0 4px}
+.area-settings{margin-top:16px}
+.area-settings .panel{margin-top:8px}
+.helper-links{color:rgba(255,255,255,0.75);font-size:14px;text-align:center;padding:32px 0 12px}
+.helper-links .t-link{font-size:14px;padding:0 4px}
 .pl-nav button{min-width:44px}
 .pl-range{color:#fff;font-size:18px;font-weight:700;margin:2px 0}
 .pl-note{background:#FAEEDA;color:#854F0B;border-radius:10px;padding:10px 12px;font-size:14px;margin:8px 0 0}
@@ -1365,31 +1391,13 @@ function BaggerForm(){
 }
 
 export default function App(){
-  const [screen, setScreen] = useState("roles");
-  const [role, setRole] = useState(null);
+  // No start screen any more (Kevin, Dec 15): after the passcode Shop Book opens on Today.
+  // The Kitchen and Bag Construction helper screens are reached from the small links at the bottom
+  // and from the Kitchen area, and each has a button back.
+  const [role, setRole] = useState("admin");
   const workspace=useWorkspace(apiCall);
-  const roleLabel = ROLES.find(r => r.id === role)?.name;
-
-  function selectRole(id) { setRole(id); setScreen("app"); }
-  function switchRole() { setScreen("roles"); }
-
-  if (screen === "roles") return (
-    <>
-      <style>{CSS}</style>
-      <div className="role-screen">
-        <div className="brand"><h1>Jack's Crackers</h1><p>Operations</p></div>
-        <div className="role-cards">
-          {ROLES.map(r => (
-            <div className="role-card" key={r.id} onClick={() => selectRole(r.id)}>
-              <div className="role-icon">{r.icon}</div>
-              <div className="role-name">{r.name}</div>
-              <div className="role-desc">{r.desc}</div>
-            </div>
-          ))}
-        </div>
-      </div>
-    </>
-  );
+  const roleLabel = role==="admin" ? "" : ROLES.find(r => r.id === role)?.name;
+  function openRole(id){ setRole(id); window.scrollTo(0,0); }
 
   return (
     <>
@@ -1398,13 +1406,13 @@ export default function App(){
         <div className="topbar">
           <div className="topbar-inner">
             <h1>Shop Book</h1>
-            <span className="topbar-role">{roleLabel}</span>
+            {roleLabel&&<span className="topbar-role">{roleLabel}</span>}
             <span className="topbar-date">{today()}</span>
 
           </div>
         </div>
-        <nav className="section-nav" aria-label="App sections">{ROLES.map(r=><button key={r.id} onClick={()=>setRole(r.id)} aria-current={role===r.id?'page':undefined} className={role===r.id?'active':''}>{r.name}</button>)}</nav>
-        <div hidden={role!=="admin"}><Dashboard workspace={workspace} onKitchen={()=>setRole('baker')}/></div>
+        {role!=="admin"&&<nav className="section-nav" aria-label="Back to Shop Book"><button onClick={()=>openRole("admin")}>‹ Back to Shop Book</button></nav>}
+        <div hidden={role!=="admin"}><Dashboard workspace={workspace} onKitchen={()=>openRole('baker')} onHelper={openRole}/></div>
         <div hidden={role!=="baker"}><BakerForm workspace={workspace}/></div>
         <div hidden={role!=="bagger"}><BaggerForm/></div>
       </div>
