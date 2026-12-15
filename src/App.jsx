@@ -59,28 +59,29 @@ function PlanEditor({workspace,extras=[]}){
  }
  const crackers=data.plan.filter(r=>!SHORTBREAD.includes(r.flavor));
  const sizeNow=r=>{const e=edits[r.flavor];return e?e.batchSize:r.batchSize;};
- const chosen=[32,40,50].find(n=>crackers.length&&crackers.every(r=>sizeNow(r)===n));
- const pickSize=n=>setEdits(old=>{const next={...old};crackers.forEach(r=>{const prev=old[r.flavor]||{batchSize:r.batchSize,plannedBatches:r.plannedBatches,expected:[r.batchSize,r.plannedBatches]};next[r.flavor]={...prev,batchSize:n,plannedBatches:typeof prev.plannedBatches==='number'?prev.plannedBatches:0};});return next;});
+ // Each cracker flavor picks its own batch size from a dropdown (Kevin, Dec 15): 32 small, 40 just him, 50 two people.
+ // Saved with Save plan into the Bake Planner sheet like before, so every device sees the same size.
+ const pickSize=(r,n)=>setEdits(old=>{const prev=old[r.flavor]||{batchSize:r.batchSize,plannedBatches:r.plannedBatches,expected:[r.batchSize,r.plannedBatches]};return {...old,[r.flavor]:{...prev,batchSize:n,plannedBatches:typeof prev.plannedBatches==='number'?prev.plannedBatches:0}};});
+ const SIZE_CHOICES=[[32,'Small'],[40,'Just me'],[50,'Two of us']];
  const estimate=(r,size)=>{if(typeof r.needed!=='number'||!(size>0))return r.batchesNeeded;if(size===r.batchSize)return r.batchesNeeded;const exact=r.needed/size;const roundsUp=typeof r.batchesNeeded==='number'&&r.batchSize>0&&r.batchesNeeded===Math.ceil(r.needed/r.batchSize);return roundsUp?Math.ceil(exact):exact;};
  return <section className="panel plan-editor"><h3>Plan for {data.planDate}</h3>
- {crackers.length>0&&<div className="size-pick" role="group" aria-label="Batch size for every cracker flavor"><span>Batch size for this bake</span><div>{[[32,'Small'],[40,'Just me'],[50,'Two of us']].map(([n,label])=><button type="button" key={n} className={'size-btn'+(chosen===n?' on':'')} aria-pressed={chosen===n} disabled={saving} onClick={()=>pickSize(n)}><strong>{n}</strong><small>{label}</small></button>)}</div><p className="help">Sets every cracker flavor. You can still change one flavor below. Tap Save plan to keep it.</p></div>}
  <fieldset disabled={saving} style={{border:0,padding:0}}>{data.plan.map(r=>{
   const e=edits[r.flavor],value=e||{batchSize:r.batchSize,plannedBatches:r.plannedBatches};
   const change=(key,v)=>setEdits(old=>({...old,[r.flavor]:{...(old[r.flavor]||{batchSize:r.batchSize,plannedBatches:r.plannedBatches,expected:[r.batchSize,r.plannedBatches]}),[key]:v===''?'':Number(v)}}));
   return <article className="plan-card" key={r.flavor}>
   <div className="plan-name"><h3>{r.flavor}</h3>{typeof r.needed==='number'&&r.needed>0&&<span className="badge b-pend">More needed</span>}</div>
   <div className="plan-numbers"><Figure label="Customers waiting" value={r.waiting}/><Figure label="In stock" value={r.stockEquivalent}/><Figure label="Still to bake" value={r.needed}/><Figure label="Batches estimated" value={estimate(r,value.batchSize)}/></div>
-  <div className="planning-row"><label>Batch size<input aria-label={r.flavor+' planning batch size'} type="number" inputMode="decimal" min="0.01" step="any" value={value.batchSize??''} onChange={ev=>change('batchSize',ev.target.value)}/></label><label>Planned batches<input aria-label={r.flavor+' planned batches'} type="number" inputMode="decimal" min="0" step="any" value={value.plannedBatches??''} onChange={ev=>change('plannedBatches',ev.target.value)}/></label></div>
+  <div className="planning-row"><label>Batch size{SHORTBREAD.includes(r.flavor)?<input aria-label={r.flavor+' planning batch size'} type="number" inputMode="decimal" min="0.01" step="any" value={value.batchSize??''} onChange={ev=>change('batchSize',ev.target.value)}/>:<select aria-label={r.flavor+' planning batch size'} value={String(value.batchSize??'')} onChange={ev=>pickSize(r,Number(ev.target.value))}>{!SIZE_CHOICES.some(([n])=>n===value.batchSize)&&<option value={String(value.batchSize??'')} disabled={!(value.batchSize>0)}>{value.batchSize>0?displayNumber(value.batchSize)+' (as saved)':'Pick a size'}</option>}{SIZE_CHOICES.map(([n,l])=><option key={n} value={n}>{n} · {l}</option>)}</select>}</label><label>Planned batches<input aria-label={r.flavor+' planned batches'} type="number" inputMode="decimal" min="0" step="any" value={value.plannedBatches??''} onChange={ev=>change('plannedBatches',ev.target.value)}/></label></div>
   <details><summary>Package quantities and plan details</summary><div className="package-details"><p>Stock: regular / single {displayNumber(r.stock.s45)} · 15 oz {displayNumber(r.stock.s15)} · 45 oz {displayNumber(r.stock.s450)}</p><p>Waiting: regular / single {displayNumber(r.demand.s45)} · 15 oz {displayNumber(r.demand.s15)} · 45 oz {displayNumber(r.demand.s450)} · 2 oz {displayNumber(r.demand.s2)}</p><p>Plan’s batch size: {displayNumber(r.batchSize)} · Planned batches: {displayNumber(r.plannedBatches)} · Planned output: {displayNumber(r.plannedOutput)}</p><p>{r.demandStatus}</p>{(r.packageStock||[]).map(p=><p key={p.itemId}>{p.label}: stock {displayNumber(p.stock)} · waiting {displayNumber(p.demand)}</p>)}</div></details>
   {r.stockStatus&&<p className="notice">{r.stockStatus}</p>}
   {Object.values(r.stock).some(x=>typeof x==='number'&&x<0)&&<p className="notice">A stock figure is negative and needs attention. It has been kept visible.</p>}
   </article>;
- })}{extras.map(f=>{const size=chosen||USUAL_BATCH,batches=typeof f.stillToBake==='number'?Math.ceil(f.stillToBake/size):null;
+ })}{extras.map(f=>{const size=USUAL_BATCH,batches=typeof f.stillToBake==='number'?Math.ceil(f.stillToBake/size):null;
   return <article className="plan-card" key={'new-'+f.flavor}>
   <div className="plan-name"><h3>{f.flavor}</h3>{(f.example||isNewFlavor(f.flavor))&&<span className="badge b-new">New</span>}{typeof f.stillToBake==='number'&&f.stillToBake>0&&<span className="badge b-pend">More needed</span>}</div>
   {f.example&&<p className="help">Example only, on this test copy. Made-up numbers, to show how a new item looks.</p>}
   <div className="plan-numbers"><Figure label="Customers waiting" value={f.waiting}/><Figure label="In stock" value={f.inStock}/><Figure label="Still to bake" value={f.stillToBake}/><Figure label="Batches estimated" value={batches}/></div>
-  <p className="help">{f.returning?'On an order while it’s turned off in Products shown. Turn it on there to plan its batches.':'Picked up from SOS on its own. Batches estimated use this bake’s batch size.'}</p>
+  <p className="help">{f.returning?'On an order while it’s turned off in Products shown. Turn it on there to plan its batches.':'Picked up from SOS on its own. Batches estimated use a batch of 40.'}</p>
   <details><summary>Package quantities</summary><div className="package-details">{f.packs.map(p=><p key={p.itemId+p.size}>{p.size}: waiting {displayNumber(p.waiting)} · stock {displayNumber(p.stock)}</p>)}{f.inStock===null&&<p>Stock for this one isn’t in the saved SOS stock list yet, so still to bake can’t be worked out.</p>}</div></details>
   </article>;})}<button className="sub-btn" disabled={!Object.keys(edits).length||saving||Object.values(edits).some(e=>typeof e.batchSize!=='number'||e.batchSize<=0||typeof e.plannedBatches!=='number'||e.plannedBatches<0)} onClick={save}>{saving?'Saving plan…':'Save plan'}</button></fieldset>
  {message&&<p role="status" className="help">{message}</p>}</section>;
@@ -811,7 +812,7 @@ html,body{height:100%;background:var(--bg);font-family:var(--mono);color:var(--t
 body .visibility-row{display:flex;gap:12px;align-items:center;min-height:56px;padding:12px 0;border-bottom:1px solid var(--bdr)}body .visibility-row input{width:24px;height:24px;accent-color:#e8be35}body .visibility-row small{display:block;font-size:13px;margin-top:4px;color:var(--mu)}
 body .planning-row{display:grid;grid-template-columns:minmax(140px,2fr) 1fr 1fr;gap:12px;align-items:center;padding:12px 0;border-bottom:1px solid var(--bdr)}
 body .planning-row label{display:flex;flex-direction:column;gap:6px;font-size:14px}
-body .planning-row input{width:100%;min-height:48px;padding:10px;border:1px solid var(--bdr2);border-radius:8px;font:inherit;background:var(--surf);color:var(--tx)}
+body .planning-row input,body .planning-row select{width:100%;min-height:48px;padding:10px;border:1px solid var(--bdr2);border-radius:8px;font:inherit;background:var(--surf);color:var(--tx)}
 body .plan-editor .sub-btn{margin-top:16px}
 .size-pick{border:1px solid var(--bdr2);border-radius:12px;background:var(--surf);padding:14px 16px;margin-bottom:12px}
 .size-pick>span{display:block;font-weight:600;margin-bottom:10px}
