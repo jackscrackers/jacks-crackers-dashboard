@@ -47,6 +47,25 @@ function ProductVisibility({workspace}){
  async function save(){setSaving(true);const result=await apiCall('saveProductVisibility',{products:changes});if(result.success){setChanges({});setMessage('Products shown in the app have been saved for all devices.');await workspace.load();}else setMessage(result.error||'The save could not be confirmed. Load the saved settings before trying again.');setSaving(false);}
  return <section className="panel"><p className="help">Turn off a product you’re not making. Its records stay saved.</p>{!data&&<p className="help">{workspace.loading?'Loading products…':workspace.error||'Products could not be loaded.'}</p>}{data&&<><fieldset disabled={saving} style={{border:0,padding:0}}>{data.products.map(name=><label className="visibility-row" key={name}><input type="checkbox" checked={changes[name]??shown(data,name)} onChange={e=>setChanges(c=>({...c,[name]:e.target.checked}))}/><span>{name}{!data.productionProducts.includes(name)&&<small>Production setup needed before recording a bake.</small>}</span></label>)}<button className="sub-btn" disabled={saving||!Object.keys(changes).length} onClick={save}>{saving?'Saving products…':'Save products shown'}</button></fieldset>{message&&<p role="status">{message}</p>}</>}</section>;
 }
+// Recipe buttons (Kevin, Dec 15): open the flavor's ReciPal recipe for the chosen batch size. The
+// recipe numbers are the ones Shop Book already keeps for the Kitchen screen; they are ReciPal's own.
+// Small (32) opens the 30 recipe, because "the 30 is actually 32".
+const recipeUrl=id=>`https://www.recipal.com/recipes/${id}/edit`;
+const recipeSizeLabel=n=>n===30?'32':displayNumber(n);
+function recipesFor(flavor){const k=flavorKey(flavor),hit=Object.entries(KITCHEN_BATCH_SIZES).find(([n])=>flavorKey(n)===k);return hit?hit[1]:[];}
+function recipeForSize(flavor,size){
+ const list=recipesFor(flavor);if(!list.length)return {none:'No recipe linked yet'};
+ if(SHORTBREAD.includes(flavor))return {id:list[0].recipeId,label:'Recipe'};
+ const want=Number(size);if(!(want>0))return {none:'Pick a batch size to open its recipe'};
+ const r=list.find(x=>x.size===want)||(want===32?list.find(x=>x.size===30):null);
+ return r?{id:r.recipeId,label:'Recipe · '+displayNumber(want)}:{none:'No '+displayNumber(want)+' recipe in ReciPal yet'};
+}
+function RecipeButton({flavor,size}){const r=recipeForSize(flavor,size);return <div className="recipe-line">{r.id?<a className="recipe-btn" href={recipeUrl(r.id)} target="_blank" rel="noopener noreferrer">{r.label}</a>:<span className="recipe-btn recipe-off" aria-disabled="true">{r.none}</span>}</div>;}
+function RecipeList(){
+ const names=Object.keys(KITCHEN_BATCH_SIZES),main=FLAVORS.filter(f=>names.includes(f)),order=[...main,...names.filter(n=>!main.includes(n))];
+ return <section className="t-card"><div className="t-head"><h3>Recipes</h3></div><p className="t-muted">Each button opens that recipe in ReciPal, in a new tab. You need to be signed in to ReciPal on this phone or iPad.</p>
+ {order.map(n=><div className="recipe-row" key={n}><strong>{n}</strong><span className="recipe-sizes">{KITCHEN_BATCH_SIZES[n].map(x=><a key={x.recipeId} className="recipe-btn" href={recipeUrl(x.recipeId)} target="_blank" rel="noopener noreferrer">{SHORTBREAD.includes(n)?'Recipe':recipeSizeLabel(x.size)}</a>)}</span></div>)}</section>;
+}
 function PlanEditor({workspace,extras=[]}){
  const [edits,setEdits]=useState({}),[message,setMessage]=useState(''),[saving,setSaving]=useState(false);
  const data={...workspace.data,plan:workspace.data.plan.filter(r=>shown(workspace.data,r.flavor))};
@@ -72,6 +91,7 @@ function PlanEditor({workspace,extras=[]}){
   <div className="plan-name"><h3>{r.flavor}</h3>{typeof r.needed==='number'&&r.needed>0&&<span className="badge b-pend">More needed</span>}</div>
   <div className="plan-numbers"><Figure label="Customers waiting" value={r.waiting}/><Figure label="In stock" value={r.stockEquivalent}/><Figure label="Still to bake" value={r.needed}/><Figure label="Batches estimated" value={estimate(r,value.batchSize)}/></div>
   <div className="planning-row"><label>Batch size{SHORTBREAD.includes(r.flavor)?<input aria-label={r.flavor+' planning batch size'} type="number" inputMode="decimal" min="0.01" step="any" value={value.batchSize??''} onChange={ev=>change('batchSize',ev.target.value)}/>:<select aria-label={r.flavor+' planning batch size'} value={String(value.batchSize??'')} onChange={ev=>pickSize(r,Number(ev.target.value))}>{!SIZE_CHOICES.some(([n])=>n===value.batchSize)&&<option value={String(value.batchSize??'')} disabled={!(value.batchSize>0)}>{value.batchSize>0?displayNumber(value.batchSize)+' (as saved)':'Pick a size'}</option>}{SIZE_CHOICES.map(([n,l])=><option key={n} value={n}>{n} · {l}</option>)}</select>}</label><label>Planned batches<input aria-label={r.flavor+' planned batches'} type="number" inputMode="decimal" min="0" step="any" value={value.plannedBatches??''} onChange={ev=>change('plannedBatches',ev.target.value)}/></label></div>
+  <RecipeButton flavor={r.flavor} size={value.batchSize}/>
   <details><summary>Package quantities and plan details</summary><div className="package-details"><p>Stock: regular / single {displayNumber(r.stock.s45)} · 15 oz {displayNumber(r.stock.s15)} · 45 oz {displayNumber(r.stock.s450)}</p><p>Waiting: regular / single {displayNumber(r.demand.s45)} · 15 oz {displayNumber(r.demand.s15)} · 45 oz {displayNumber(r.demand.s450)} · 2 oz {displayNumber(r.demand.s2)}</p><p>Plan’s batch size: {displayNumber(r.batchSize)} · Planned batches: {displayNumber(r.plannedBatches)} · Planned output: {displayNumber(r.plannedOutput)}</p><p>{r.demandStatus}</p>{(r.packageStock||[]).map(p=><p key={p.itemId}>{p.label}: stock {displayNumber(p.stock)} · waiting {displayNumber(p.demand)}</p>)}</div></details>
   {r.stockStatus&&<p className="notice">{r.stockStatus}</p>}
   {Object.values(r.stock).some(x=>typeof x==='number'&&x<0)&&<p className="notice">A stock figure is negative and needs attention. It has been kept visible.</p>}
@@ -81,6 +101,7 @@ function PlanEditor({workspace,extras=[]}){
   <div className="plan-name"><h3>{f.flavor}</h3>{(f.example||isNewFlavor(f.flavor))&&<span className="badge b-new">New</span>}{typeof f.stillToBake==='number'&&f.stillToBake>0&&<span className="badge b-pend">More needed</span>}</div>
   {f.example&&<p className="help">Example only, on this test copy. Made-up numbers, to show how a new item looks.</p>}
   <div className="plan-numbers"><Figure label="Customers waiting" value={f.waiting}/><Figure label="In stock" value={f.inStock}/><Figure label="Still to bake" value={f.stillToBake}/><Figure label="Batches estimated" value={batches}/></div>
+  <RecipeButton flavor={f.flavor} size={size}/>
   <p className="help">{f.returning?'On an order while it’s turned off in Products shown. Turn it on there to plan its batches.':'Picked up from SOS on its own. Batches estimated use a batch of 40.'}</p>
   <details><summary>Package quantities</summary><div className="package-details">{f.packs.map(p=><p key={p.itemId+p.size}>{p.size}: waiting {displayNumber(p.waiting)} · stock {displayNumber(p.stock)}</p>)}{f.inStock===null&&<p>Stock for this one isn’t in the saved SOS stock list yet, so still to bake can’t be worked out.</p>}</div></details>
   </article>;})}<button className="sub-btn" disabled={!Object.keys(edits).length||saving||Object.values(edits).some(e=>typeof e.batchSize!=='number'||e.batchSize<=0||typeof e.plannedBatches!=='number'||e.plannedBatches<0)} onClick={save}>{saving?'Saving plan…':'Save plan'}</button></fieldset>
@@ -640,7 +661,8 @@ function Dashboard({workspace,onKitchen,onHelper}){
   {orderView==='take'?<TakeOrderView/>:<section className="panel">{orderError&&<p role="alert">{orderError}</p>}{orders&&orderNote&&<p className="t-muted">{orderNote}</p>}{!orders&&!orderError&&<p>Loading orders…</p>}{orders?.length===0&&<p>No orders supplied by this view.</p>}{orders&&orders.length>0&&<OrderList orders={orders} fromSos={fromSos}/>}</section>}</>}
  {area==='shops'&&<ShopsView/>}
  {area==='kitchen'&&<div className="today"><h2 className="t-hello">Kitchen</h2>
-  <section className="t-card"><p className="t-muted">Recipes and a supplies list will go here later. Nothing to do here yet.</p></section>
+  <RecipeList/>
+  <section className="t-card"><p className="t-muted">A supplies list will go here later.</p></section>
   <section className="t-card"><div className="t-head"><h3>Helper screens</h3></div><p className="t-muted">For anyone helping in the kitchen. Each one has a button to come back here.</p><div className="t-bake"><button className="t-gold" onClick={()=>onHelper('baker')}>Kitchen: log a completed bake</button><button className="t-link" onClick={()=>onHelper('bagger')}>Bag Construction: log empty bags made</button></div></section></div>}
  {area==='projects'&&<ProjectsView/>}
  <p className="helper-links">Helper screens: <button className="t-link" onClick={()=>onHelper('baker')}>Kitchen</button> · <button className="t-link" onClick={()=>onHelper('bagger')}>Bag Construction</button></p>
@@ -1022,6 +1044,12 @@ body .ab-lbl{font-size:14px}body .chip-lbl{color:var(--tx)}
 .area-settings .panel{margin-top:8px}
 .helper-links{color:rgba(255,255,255,0.75);font-size:14px;text-align:center;padding:32px 0 12px}
 .helper-links .t-link{font-size:14px;padding:0 4px}
+.recipe-line{margin:10px 0 4px}
+.recipe-btn{display:inline-block;background:#e8be35;color:#262626;border-radius:999px;padding:8px 16px;font-weight:700;font-size:15px;text-decoration:none;line-height:1.3}
+.recipe-off{background:#ecebe6;color:#6b6b65;font-weight:600}
+.recipe-row{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:8px;padding:10px 0;border-bottom:1px solid rgba(0,0,0,0.08)}
+.recipe-sizes{display:flex;flex-wrap:wrap;gap:6px}
+.recipe-sizes .recipe-btn{padding:6px 14px;font-size:14px}
 .pl-nav button{min-width:44px}
 .pl-range{color:#fff;font-size:18px;font-weight:700;margin:2px 0}
 .pl-note{background:#FAEEDA;color:#854F0B;border-radius:10px;padding:10px 12px;font-size:14px;margin:8px 0 0}
