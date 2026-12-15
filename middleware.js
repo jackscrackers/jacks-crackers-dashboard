@@ -63,8 +63,8 @@ function readCookie(header, name) {
 function page(message, status) {
   const html = `<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0">
-<meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="Jack's Crackers">
-<link rel="apple-touch-icon" href="/apple-touch-icon.png"><title>Jack's Crackers</title>
+<meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="Shop Book">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png"><title>Shop Book</title>
 <style>
 @import url('https://fonts.googleapis.com/css2?family=Mulish:wght@400;700&family=Patrick+Hand+SC&display=swap');
 *{box-sizing:border-box;margin:0;padding:0}
@@ -76,7 +76,7 @@ p{font-size:16px;color:#565656;margin-bottom:18px}
 input{width:100%;font-size:18px;padding:14px;border:2px solid #d8d4c8;border-radius:10px;margin-bottom:14px;font-family:inherit}
 button{width:100%;font-size:18px;font-weight:700;padding:14px;border:0;border-radius:10px;background:#e8be35;color:#262626;font-family:inherit}
 </style></head><body><form class="card" method="POST" action="/signin">
-<h1>Jack's Crackers</h1>
+<h1>Shop Book</h1>
 ${message ? `<p class="msg">${message}</p>` : `<p>Type your 6-digit passcode once on this device.</p>`}
 <input type="password" name="passcode" inputmode="numeric" pattern="[0-9]*" autocomplete="current-password" aria-label="Passcode" placeholder="6-digit passcode" required autofocus>
 <button type="submit">Open the app</button>

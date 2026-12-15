@@ -1397,7 +1397,7 @@ export default function App(){
       <div className="shell">
         <div className="topbar">
           <div className="topbar-inner">
-            <h1>Jack's Crackers</h1>
+            <h1>Shop Book</h1>
             <span className="topbar-role">{roleLabel}</span>
             <span className="topbar-date">{today()}</span>
 
