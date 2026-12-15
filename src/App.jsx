@@ -61,6 +61,54 @@ function recipeForSize(flavor,size){
  return r?{id:r.recipeId,label:'Recipe · '+displayNumber(want)}:{none:'No '+displayNumber(want)+' recipe in ReciPal yet'};
 }
 function RecipeButton({flavor,size}){const r=recipeForSize(flavor,size);return <div className="recipe-line">{r.id?<a className="recipe-btn" href={recipeUrl(r.id)} target="_blank" rel="noopener noreferrer">{r.label}</a>:<span className="recipe-btn recipe-off" aria-disabled="true">{r.none}</span>}</div>;}
+// Kitchen supplies (Kevin, Dec 15): his SOS ingredients and supplies, each with "Running low" and "Hide".
+// Ticked items gather into "To order". Which SOS items count is worked out here from each item's SOS
+// category and type, so new SOS items show up on their own: everything in Z-Ingredients and ZZ-Supplies,
+// plus items with no category that aren't crackers, cookies, S'Mores or bookkeeping lines.
+const SUP_KEY='jc-supplies-v1';
+const SUPPLY_SKIP=/paypal|^hours$|^sales$|shipping price|delivery charge|rush order|custom amount|default for unmatched|^sku$|^test$|sample pack/i;
+const supName=n=>String(n||'').replace(/&amp;/g,'&').replace(/\s+/g,' ').trim();
+function isSupply(x){
+ if(x.type&&x.type!=='Inventory Item')return false;
+ const c=x.category||'',n=supName(x.name);
+ if(c==='Z-Ingredients'||c==='ZZ-Supplies')return true;
+ if(c||!n)return false;
+ if(/cracker|shortbread|s.?mores/i.test(n)||SUPPLY_SKIP.test(n))return false;
+ if(x.sku&&String(x.sku).trim().toLowerCase()===n.toLowerCase())return false;
+ return true;
+}
+const isPackaging=x=>x.category==='ZZ-Supplies'||/label|bags?\b|box|pouch|sticker|tissue|packaging|^\d+x\d+x\d+/i.test(supName(x.name));
+const supCount=n=>typeof n!=='number'||!isFinite(n)?'':n<0?'No usable count in SOS':'SOS count: '+displayNumber(Math.round(n*100)/100);
+function readSupMarks(){try{return JSON.parse(localStorage.getItem(SUP_KEY)||'{}')||{};}catch(e){return {};}}
+function SuppliesView(){
+ const [data,setData]=useState(null),[err,setErr]=useState(''),[marks,setMarks]=useState({}),[find,setFind]=useState(''),[msg,setMsg]=useState('');
+ useEffect(()=>{fetch('/api/supplies').then(r=>r.json()).then(r=>{if(!r.success){setErr(r.notReady?'The supplies list isn’t set up yet.':'Your supplies couldn’t be read right now.');return;}setData(r);setMarks(r.shared?(r.marks||{}):readSupMarks());}).catch(()=>setErr('Your supplies couldn’t be read right now. Try again in a minute.'));},[]);
+ function mark(id,change){
+  const before=marks,next={...marks,[id]:{...(marks[id]||{}),...change}},m=next[id];
+  if(!m.low&&!m.hidden)delete next[id];
+  setMarks(next);setMsg('');
+  if(data.shared){fetch('/api/supplies',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id,low:!!m.low,hidden:!!m.hidden})}).then(r=>r.json()).then(r=>{if(!r.success){setMsg('That change wasn’t saved. Try again.');setMarks(before);}}).catch(()=>{setMsg('That change wasn’t saved. Try again.');setMarks(before);});}
+  else{try{localStorage.setItem(SUP_KEY,JSON.stringify(next));}catch(e){}}
+ }
+ if(err)return <section className="t-card"><p className="t-muted">{err}</p></section>;
+ if(!data)return <section className="t-card"><p className="t-muted">Loading your supplies…</p></section>;
+ const items=data.items.filter(isSupply).map(x=>({...x,id:String(x.id),name:supName(x.name)})).sort((a,b)=>a.name.toLowerCase().localeCompare(b.name.toLowerCase()));
+ const low=items.filter(x=>marks[x.id]?.low),shown=items.filter(x=>!marks[x.id]?.hidden),hidden=items.filter(x=>marks[x.id]?.hidden);
+ const q=find.trim().toLowerCase(),match=x=>!q||x.name.toLowerCase().includes(q);
+ const groups=[['Ingredients',shown.filter(x=>!isPackaging(x)&&match(x))],['Packaging and labels',shown.filter(x=>isPackaging(x)&&match(x))]];
+ const copy=()=>{const text=low.map(x=>x.name).join('\n');(navigator.clipboard?navigator.clipboard.writeText(text):Promise.reject()).then(()=>setMsg('Copied the To order list.')).catch(()=>setMsg('Copying didn’t work on this device.'));};
+ const row=x=>{const on=!!marks[x.id]?.low;return <div className="sup-row" key={x.id}><div className="sup-name"><strong>{x.name}</strong>{supCount(x.onHand)&&<small>{supCount(x.onHand)}</small>}</div><div className="sup-acts"><button className={'sup-low'+(on?' on':'')} aria-pressed={on} onClick={()=>mark(x.id,{low:!on})}>{on?'✓ Running low':'Running low'}</button><button className="t-link sup-hide" onClick={()=>mark(x.id,{hidden:true,low:false})} aria-label={'Hide '+x.name}>Hide</button></div></div>;};
+ return <>
+ {!data.shared&&<p className="to-test">Practice copy: this list is how SOS looked this morning, and your ticks and hides are saved on this phone or iPad only.</p>}
+ <section className="t-card"><div className="t-head"><h3>To order ({low.length})</h3>{low.length>0&&<button className="t-link" onClick={copy}>Copy list</button>}</div>
+  {!low.length&&<p className="t-muted">Nothing here yet. Tap Running low on anything you need to buy.</p>}
+  {low.map(x=><div className="sup-row" key={x.id}><div className="sup-name"><strong>{x.name}</strong></div><button className="t-link sup-hide" onClick={()=>mark(x.id,{low:false})}>Remove</button></div>)}
+  {msg&&<p className="t-muted" role="status">{msg}</p>}</section>
+ <input className="t-search" type="search" placeholder="Find an ingredient or supply" value={find} onChange={e=>setFind(e.target.value)} aria-label="Find an ingredient or supply"/>
+ {groups.map(([title,list])=><section className="t-card" key={title}><div className="t-head"><h3>{title}</h3></div>{!list.length&&<p className="t-muted">{q?'Nothing matches that.':'Nothing to show.'}</p>}{list.map(row)}</section>)}
+ {hidden.length>0&&<details className="t-card sup-hidden"><summary>Hidden items ({hidden.length})</summary>{hidden.map(x=><div className="sup-row" key={x.id}><div className="sup-name"><strong>{x.name}</strong></div><button className="t-link sup-hide" onClick={()=>mark(x.id,{hidden:false})}>Bring back</button></div>)}</details>}
+ </>;
+}
 function RecipeList(){
  const names=Object.keys(KITCHEN_BATCH_SIZES),main=FLAVORS.filter(f=>names.includes(f)),order=[...main,...names.filter(n=>!main.includes(n))];
  return <section className="t-card"><div className="t-head"><h3>Recipes</h3></div><p className="t-muted">Each button opens that recipe in ReciPal, in a new tab. You need to be signed in to ReciPal on this phone or iPad.</p>
@@ -645,7 +693,7 @@ function OrderList({orders,fromSos}){
  <h3 className="order-group">Recently closed</h3>{closed.length?closed.map(row):<p className="help">None to show.</p>}</>;
 }
 function Dashboard({workspace,onKitchen,onHelper}){
- const [area,setArea]=useState('today'),[bakeView,setBakeView]=useState('what'),[orderView,setOrderView]=useState('take'),[settings,setSettings]=useState(false);
+ const [area,setArea]=useState('today'),[kitchenView,setKitchenView]=useState('supplies'),[bakeView,setBakeView]=useState('what'),[orderView,setOrderView]=useState('take'),[settings,setSettings]=useState(false);
  const [orders,setOrders]=useState(null),[orderError,setOrderError]=useState(''),[orderNote,setOrderNote]=useState(''),[fromSos,setFromSos]=useState(false);
  const showList=area==='orders'&&orderView==='list';
  useEffect(()=>{if(!showList||orders)return;loadOrders().then(r=>{setOrders(r.orders);setFromSos(!!r.fromSos);const when=r.fromSos?syncedAt(r.synced):'';setOrderNote(r.fromSos?('Open or closed comes from SOS'+(when?', last updated '+when+'.':'.')):'Open or closed couldn’t be read from SOS just now, so these may be out of date.');}).catch(()=>setOrderError('Orders could not be loaded. No example orders are displayed.'));},[showList,orders]);
@@ -661,8 +709,8 @@ function Dashboard({workspace,onKitchen,onHelper}){
   {orderView==='take'?<TakeOrderView/>:<section className="panel">{orderError&&<p role="alert">{orderError}</p>}{orders&&orderNote&&<p className="t-muted">{orderNote}</p>}{!orders&&!orderError&&<p>Loading orders…</p>}{orders?.length===0&&<p>No orders supplied by this view.</p>}{orders&&orders.length>0&&<OrderList orders={orders} fromSos={fromSos}/>}</section>}</>}
  {area==='shops'&&<ShopsView/>}
  {area==='kitchen'&&<div className="today"><h2 className="t-hello">Kitchen</h2>
-  <RecipeList/>
-  <section className="t-card"><p className="t-muted">A supplies list will go here later.</p></section>
+  <ViewSwitch label="Kitchen view" value={kitchenView} onPick={setKitchenView} options={[['supplies','Supplies'],['recipes','Recipes']]}/>
+  {kitchenView==='supplies'?<SuppliesView/>:<RecipeList/>}
   <section className="t-card"><div className="t-head"><h3>Helper screens</h3></div><p className="t-muted">For anyone helping in the kitchen. Each one has a button to come back here.</p><div className="t-bake"><button className="t-gold" onClick={()=>onHelper('baker')}>Kitchen: log a completed bake</button><button className="t-link" onClick={()=>onHelper('bagger')}>Bag Construction: log empty bags made</button></div></section></div>}
  {area==='projects'&&<ProjectsView/>}
  <p className="helper-links">Helper screens: <button className="t-link" onClick={()=>onHelper('baker')}>Kitchen</button> · <button className="t-link" onClick={()=>onHelper('bagger')}>Bag Construction</button></p>
@@ -1050,6 +1098,14 @@ body .ab-lbl{font-size:14px}body .chip-lbl{color:var(--tx)}
 .recipe-row{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:8px;padding:10px 0;border-bottom:1px solid rgba(0,0,0,0.08)}
 .recipe-sizes{display:flex;flex-wrap:wrap;gap:6px}
 .recipe-sizes .recipe-btn{padding:6px 14px;font-size:14px}
+.sup-row{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:10px 0;border-bottom:1px solid rgba(0,0,0,0.08)}
+.sup-name{display:flex;flex-direction:column;min-width:0;gap:2px}
+.sup-name small{color:#6b6b65;font-size:13px}
+.sup-acts{display:flex;align-items:center;gap:12px;flex-shrink:0}
+.sup-low{border:1px solid rgba(0,0,0,0.2);background:#fff;color:#262626;border-radius:999px;padding:8px 14px;font-weight:700;font-size:14px;cursor:pointer}
+.sup-low.on{background:#e8be35;border-color:#e8be35}
+.sup-hide{padding:0!important;font-size:14px}
+.sup-hidden summary{cursor:pointer;font-weight:700;padding:4px 0}
 .pl-nav button{min-width:44px}
 .pl-range{color:#fff;font-size:18px;font-weight:700;margin:2px 0}
 .pl-note{background:#FAEEDA;color:#854F0B;border-radius:10px;padding:10px 12px;font-size:14px;margin:8px 0 0}
