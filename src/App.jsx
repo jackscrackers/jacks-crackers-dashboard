@@ -171,15 +171,15 @@ function BakeWeek({onView,workspace}){
  const rows=state==='ok'?week.days.flatMap(d=>d.nights.filter(n=>!n.noBake).map((n,i)=>({...n,key:d.date+':'+i,day:d.label.split(',')[0],isToday:d.isToday}))):[];
  const data=workspace&&workspace.data,plan=data?data.plan.filter(r=>shown(data,r.flavor)):null;
  const onPage=new Set((plan||[]).map(r=>flavorKey(r.flavor))),extras=items?items.flavors.filter(f=>!onPage.has(flavorKey(f.flavor))):[];
- const sizes=readSizes(),sizeOf=r=>{const id=ids[r.date+'|'+(r.title||'').trim()];return (id&&Number(sizes[id])>0)?Number(sizes[id]):USUAL_BATCH;};
+ const sizes=readSizes(),pickedSize=r=>{const id=ids[r.date+'|'+(r.title||'').trim()];return (id&&Number(sizes[id])>0)?Number(sizes[id]):0;},sizeOf=r=>pickedSize(r)||USUAL_BATCH;
  const fig=plan&&state==='ok'?weekFigures(rows,plan,extras,week.today,sizeOf):null;
- const line=n=>{if(!fig||!n.parts.length)return null;return n.parts.map((p,i)=><span key={i} className="t-fig">{n.parts.length>1?p.name+': ':''}{p.known?<>about {displayNumber(Math.round(p.bags))} bags{typeof p.owed==='number'?<> · {displayNumber(Math.round(p.owed))} owed on orders</>:null}</>:<>about {displayNumber(Math.round(p.bags))} bags · not in What needs baking yet</>}</span>);};
+ const line=n=>{if(!fig||!n.parts.length)return null;const usual=!n.picked;return n.parts.map((p,i)=><span key={i} className="t-fig">{n.parts.length>1?p.name+' — ':''}Batch: {displayNumber(Math.round(p.bags))} bags{usual&&n.parts.length===1?' (usual size)':''}{p.known?(typeof p.owed==='number'?<> · Owed: {displayNumber(Math.round(p.owed))} bags</>:null):<> · not in What needs baking yet</>}</span>);};
  return <section className="t-card"><div className="t-head"><h3>Baking this week</h3><small>from your Bake Days calendar</small></div>
  {state==='loading'&&<p className="t-muted">Loading Bake Days…</p>}
  {state==='notset'&&<p className="t-muted">The bake week isn't set up yet.</p>}
  {state==='error'&&<p className="t-muted">Bake Days couldn't be read right now. The rest of Today still works.</p>}
  {state==='ok'&&!rows.length&&<p className="t-muted">No bake nights on Bake Days this week.</p>}
- {rows.map((r,i)=>{const n=fig?fig.nights[i]:null;return <div className={'t-row t-wk'+(r.isToday?' t-today':'')} key={r.key}><strong className="t-day">{r.isToday?'Tonight':r.day}</strong><span className="t-main">{r.noBake?'No bake':(r.flavor||'Flavor not set yet')}{n&&line(n)}</span><span className="t-side">{r.start?r.start+(r.end?'–'+r.end:''):''}</span></div>;})}
+ {rows.map((r,i)=>{const n=fig?{...fig.nights[i],picked:pickedSize(r)>0}:null;return <div className={'t-row t-wk'+(r.isToday?' t-today':'')} key={r.key}><strong className="t-day">{r.isToday?'Tonight':r.day}</strong><span className="t-main">{r.noBake?'No bake':(r.flavor||'Flavor not set yet')}{n&&line(n)}</span><span className="t-side">{r.start?r.start+(r.end?'–'+r.end:''):''}</span></div>;})}
  {state==='ok'&&rows.length>0&&!fig&&workspace&&<p className="t-muted">{workspace.error?'Bag counts are unavailable right now; What needs baking couldn’t be read.':'Loading bag counts…'}</p>}
  {fig&&<div className="t-sum"><p><strong>Still short after this week’s bakes:</strong> {fig.short.length?fig.short.slice(0,6).map(s=>`${s.name} ${displayNumber(s.bags)}`).join(' · ')+(fig.short.length>6?` · and ${fig.short.length-6} more`:''):'nothing. This week covers what customers are waiting on.'}</p>{fig.short.length>0&&<p className="t-muted">Bags, from What needs baking, after the bakes from today on.</p>}{fig.swap&&<p><strong>Idea:</strong> {fig.swap}</p>}</div>}
  {onView&&<button className="t-link" onClick={()=>onView('planning')}>Plan bakes ›</button>}
