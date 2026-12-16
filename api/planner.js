@@ -146,7 +146,8 @@ export default async function handler(req, res) {
       const text = (v, n) => String(v === undefined || v === null ? "" : v).slice(0, n);
       const items = out.items.slice(0, 200).map((p) => ({
         name: text(p && p.name, 120), kind: text(p && p.kind, 40), stage: text(p && p.stage, 120), next: text(p && p.next, 600),
-        note: text(p && p.note, 12).replace(/[^0-9]/g, ""), last: text(p && p.last, 20), notes: text(p && p.notes, 300),
+        note: text(p && p.note, 12).replace(/[^0-9]/g, ""), last: text(p && p.last, 20), notes: text(p && p.notes, 600),
+        where: text(p && p.where, 300),
       })).filter((p) => p.name);
       return res.status(200).json({ success: true, items });
     } catch (e) {

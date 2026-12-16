@@ -463,28 +463,34 @@ function ProjectCard({p,sunday,stage}){
   {p.where&&<div className="pj-where">{p.where}</div>}
  </article>;
 }
-// Projects area (Kevin, Dec 16): two lists. Projects is the Projects tab; In Development is a separate
-// "In Development" tab for new flavors, packaging and other things still being tried out.
+// Projects area (Kevin, Dec 16: "There are ideas to develop, ideas in development that need further thought,
+// and active projects"): three groups. Active projects is the Projects tab of the order sheet. Ideas to develop
+// and In development both come from the separate "In Development" tab, split by its Stage column.
+const PJ_TABS=[['projects','Active projects'],['ideas','Ideas to develop'],['dev','In development']];
 function ProjectsArea({tab,setTab}){
- return <>{<div className="today pj-switch"><ViewSwitch label="Projects view" value={tab} onPick={setTab} options={[['projects','Projects'],['dev','In Development']]}/></div>}{tab==='dev'?<InDevView/>:<ProjectsView/>}</>;
+ return <><div className="today pj-switch"><ViewSwitch label="Which projects" value={tab} onPick={setTab} options={PJ_TABS}/></div>{tab==='projects'?<ProjectsView/>:<InDevView stage={tab}/>}</>;
 }
-const DEV_KINDS=[['flavor','Flavors'],['packaging','Packaging'],['other','Other']];
+const DEV_KINDS=[['flavor','Flavors'],['packaging','Packaging'],['other','Products and other']];
 const devKind=p=>{const k=pjLow(p.kind);return k.startsWith('flavor')?'flavor':k.startsWith('packag')?'packaging':'other';};
-function InDevView(){
+const devStage=p=>pjLow(p.stage)==='idea to develop'?'ideas':'dev';
+function InDevView({stage}){
  const [list,setList]=useState(null),[state,setState]=useState('loading');
  useEffect(()=>{fetch('/api/planner?want=indev').then(r=>r.json()).then(r=>{if(r.success&&Array.isArray(r.items)){setList(r.items);setState('ok');}else setState(r.notReady?'notready':r.notSetUp?'notset':'error');}).catch(()=>setState('error'));},[]);
+ const title=stage==='ideas'?'Ideas to develop':'In development';
+ const what=stage==='ideas'?'Ideas you haven’t started yet, like new flavors.':'Started, but still needs more thought before it becomes a project.';
+ const mine=state==='ok'?list.filter(p=>devStage(p)===stage):[];
  return <div className="today pj">
-  <h2 className="t-hello">In Development</h2>
-  <p className="pj-note">New flavors, packaging and other things still being tried out, kept apart from your Projects. From the In Development tab of your order sheet.</p>
+  <h2 className="t-hello">{title}</h2>
+  <p className="pj-note">{what} From the In Development tab of your order sheet, kept apart from your active projects.</p>
   {state==='loading'&&<section className="t-card"><p className="t-muted">Loading…</p></section>}
-  {state==='notready'&&<section className="t-card"><p className="t-muted">Your In Development list is set up in your order sheet (Bacon Cheddar, Chocolate Lavender and Gluten-Free Crackers so far). Shop Book needs a small helper update before it can show it here.</p></section>}
-  {state==='notset'&&<section className="t-card"><p className="t-muted">Your In Development list isn't connected yet.</p></section>}
-  {state==='error'&&<section className="t-card"><p className="t-muted">Your In Development list couldn't be read right now. Try again in a minute.</p></section>}
-  {state==='ok'&&!list.length&&<section className="t-card"><p className="t-muted">Nothing in development right now.</p></section>}
-  {state==='ok'&&DEV_KINDS.map(([k,title])=>{const items=list.filter(p=>devKind(p)===k);if(!items.length)return null;
-   return <section key={k} className="dev-group"><h3 className="dev-title">{title} <small>{items.length}</small></h3><div className="pj-cards">{items.map((p,i)=><article className="pj-card dev-card" key={p.name+':'+i}>
+  {state==='notready'&&<section className="t-card"><p className="t-muted">This list is set up in your order sheet (the In Development tab). Shop Book needs a small helper update before it can show it here.</p></section>}
+  {state==='notset'&&<section className="t-card"><p className="t-muted">This list isn't connected yet.</p></section>}
+  {state==='error'&&<section className="t-card"><p className="t-muted">This list couldn't be read right now. Try again in a minute.</p></section>}
+  {state==='ok'&&!mine.length&&<section className="t-card"><p className="t-muted">Nothing here right now.</p></section>}
+  {state==='ok'&&DEV_KINDS.map(([k,name])=>{const items=mine.filter(p=>devKind(p)===k);if(!items.length)return null;
+   return <section key={k} className="dev-group"><h3 className="dev-title">{name} <small>{items.length}</small></h3><div className="pj-cards">{items.map((p,i)=><article className="pj-card dev-card" key={p.name+':'+i}>
     <h3>{p.name}</h3>
-    {p.stage&&<p className="dev-stage">{p.stage}</p>}
+    {p.where&&<p className="dev-stage">{p.where}</p>}
     {p.next&&<p><strong>Next step:</strong> {p.next}</p>}
     <div className="pj-meta"><span className="pj-tag pj-oth">{p.kind||'Other'}</span>{p.last&&<span>Last moved {pjShort(p.last)}</span>}</div>
     {p.note&&<a className="recipe-btn dev-btn" href={'https://hjarni.com/notes/'+p.note} target="_blank" rel="noopener noreferrer">Open punch list</a>}
@@ -508,7 +514,7 @@ function ProjectsBoard({list,view,setView,today}){
  const order=(a,b)=>((PJ_CLOSE[pjLow(b.closeness)]||0)-(PJ_CLOSE[pjLow(a.closeness)]||0))||((pjDay(b.last)||0)-(pjDay(a.last)||0));
  const byDate=(a,b)=>(pjDay(b.last)||0)-(pjDay(a.last)||0);
  return <div className="today pj">
-  <div className="pj-top"><h2 className="t-hello">Projects</h2>
+  <div className="pj-top"><h2 className="t-hello">Active projects</h2>
    <div className="pj-tally"><div><b>{need.length}</b><span>your move next</span></div><div><b>{live.filter(p=>pjStage(p)==='wait').length}</b><span>waiting on others</span></div><div><b>{live.filter(p=>{const d=pjDay(p.last);return d&&d>=sunday;}).length}</b><span>moved this week</span></div></div></div>
   <div className="pj-bar" role="toolbar" aria-label="Filter the board">
    {['ALL',...bizList].map(b=><button key={b} type="button" aria-pressed={biz===b} onClick={()=>setView(v=>({...v,biz:b}))}>{b==='ALL'?'All':b}</button>)}
@@ -902,7 +908,7 @@ function OrderList({orders,fromSos}){
 }
 const PJ_TAB_KEY='jc-projects-tab-v1';
 function Dashboard({workspace,onKitchen,onHelper}){
- const [projTab,setProjTabState]=useState(()=>{try{return localStorage.getItem(PJ_TAB_KEY)==='dev'?'dev':'projects';}catch(e){return 'projects';}}),[orderOpen,setOrderOpen]=useState(0);
+ const [projTab,setProjTabState]=useState(()=>{try{const t=localStorage.getItem(PJ_TAB_KEY);return t==='dev'||t==='ideas'?t:'projects';}catch(e){return 'projects';}}),[orderOpen,setOrderOpen]=useState(0);
  const setProjTab=t=>{setProjTabState(t);try{localStorage.setItem(PJ_TAB_KEY,t);}catch(e){}};
  const [area,setArea]=useState('today'),[kitchenView,setKitchenView]=useState('supplies'),[bakeView,setBakeView]=useState('what'),[orderView,setOrderView]=useState('take'),[settings,setSettings]=useState(false);
  const [orders,setOrders]=useState(null),[orderError,setOrderError]=useState(''),[orderNote,setOrderNote]=useState(''),[fromSos,setFromSos]=useState(false);
