@@ -92,22 +92,34 @@ function activeRecipes(workspace){
  return {flavors:rows.map(r=>r.flavor),ids};
 }
 function readSupMarks(){try{return JSON.parse(localStorage.getItem(SUP_KEY)||'{}')||{};}catch(e){return {};}}
+// Urgent (Kevin, Dec 16: "either low or urgent"): a second, stronger mark beside Running low. Helper version 13
+// saves it in the Kitchen Supplies tab for every device; until then it is kept on this device only.
+const SUP_URGENT_KEY='jc-supplies-urgent-v1';
+function readUrgent(){try{return JSON.parse(localStorage.getItem(SUP_URGENT_KEY)||'{}')||{};}catch(e){return {};}}
+function saveUrgent(id,on){const u=readUrgent();if(on)u[id]=true;else delete u[id];try{localStorage.setItem(SUP_URGENT_KEY,JSON.stringify(u));}catch(e){}}
+function mergedMarks(r){
+ const m={...(r.shared?(r.marks||{}):readSupMarks())};
+ if(!r.urgentReady){const u=readUrgent();Object.keys(u).forEach(id=>{if(u[id])m[id]={...(m[id]||{}),urgent:true};});}
+ return m;
+}
 const SUP_OPEN_KEY='jc-supplies-open-v1';
 function readSupOpen(){try{return JSON.parse(localStorage.getItem(SUP_OPEN_KEY)||'{}')||{};}catch(e){return {};}}
 function SupFold({id,title,count,open,setOpen,children}){
  return <details className="t-card sup-hidden" open={!!open} onToggle={e=>{const now=e.currentTarget.open;if(now!==!!open)setOpen(id,now);}}><summary>{title} ({count})</summary>{children}</details>;
 }
-function SuppliesView({workspace}){
+function SuppliesView({workspace,openOrder}){
  const [data,setData]=useState(null),[err,setErr]=useState(''),[marks,setMarks]=useState({}),[find,setFind]=useState(''),[msg,setMsg]=useState(''),[rp,setRp]=useState(null),[openMap,setOpenMap]=useState(readSupOpen);
  const setOpen=(id,v)=>setOpenMap(m=>{const n={...m,[id]:v};try{localStorage.setItem(SUP_OPEN_KEY,JSON.stringify(n));}catch(e){}return n;});
+ useEffect(()=>{if(openOrder)setOpen('order',true);},[openOrder]);
  const active=activeRecipes(workspace),idsKey=active?active.ids.join(','):'';
  useEffect(()=>{if(!idsKey)return;setRp({loading:true});fetch('/api/recipes?ids='+idsKey).then(r=>r.json()).then(r=>setRp(r.success?{ok:true,...r}:{error:r.notSetUp?'notset':'fail'})).catch(()=>setRp({error:'fail'}));},[idsKey]);
- useEffect(()=>{fetch('/api/supplies').then(r=>r.json()).then(r=>{if(!r.success){setErr(r.notReady?'The supplies list isn’t set up yet.':'Your supplies couldn’t be read right now.');return;}setData(r);setMarks(r.shared?(r.marks||{}):readSupMarks());}).catch(()=>setErr('Your supplies couldn’t be read right now. Try again in a minute.'));},[]);
+ useEffect(()=>{fetch('/api/supplies').then(r=>r.json()).then(r=>{if(!r.success){setErr(r.notReady?'The supplies list isn’t set up yet.':'Your supplies couldn’t be read right now.');return;}setData(r);setMarks(mergedMarks(r));}).catch(()=>setErr('Your supplies couldn’t be read right now. Try again in a minute.'));},[]);
  function mark(id,change){
   const before=marks,next={...marks,[id]:{...(marks[id]||{}),...change}},m=next[id];
-  if(!m.low&&!m.hidden&&!m.keep)delete next[id];
+  if(!m.low&&!m.hidden&&!m.keep&&!m.urgent)delete next[id];
   setMarks(next);setMsg('');
-  if(data.shared){fetch('/api/supplies',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id,low:!!m.low,hidden:!!m.hidden,keep:!!m.keep})}).then(r=>r.json()).then(r=>{if(!r.success){setMsg('That change wasn’t saved. Try again.');setMarks(before);}}).catch(()=>{setMsg('That change wasn’t saved. Try again.');setMarks(before);});}
+  if('urgent' in change&&!data.urgentReady)saveUrgent(id,!!m.urgent);
+  if(data.shared){fetch('/api/supplies',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id,low:!!m.low,hidden:!!m.hidden,keep:!!m.keep,urgent:!!m.urgent})}).then(r=>r.json()).then(r=>{if(!r.success){setMsg('That change wasn’t saved. Try again.');setMarks(before);}}).catch(()=>{setMsg('That change wasn’t saved. Try again.');setMarks(before);});}
   else{try{localStorage.setItem(SUP_KEY,JSON.stringify(next));}catch(e){}}
  }
  if(err)return <section className="t-card"><p className="t-muted">{err}</p></section>;
@@ -122,19 +134,20 @@ function SuppliesView({workspace}){
  const autoWhy=x=>{if(marks[x.id]?.keep)return '';
   if(isPackaging(x)){if(!active)return '';const first=supKey(x.name).split(' ')[0];return offWords.has(first)?'Flavor not turned on':'';}
   return recipeHide&&!used.has(supKey(x.name))?'Not in any active recipe':'';};
- const low=items.filter(x=>marks[x.id]?.low),hidden=items.filter(x=>marks[x.id]?.hidden),auto=items.filter(x=>!marks[x.id]?.hidden&&autoWhy(x)),shown=items.filter(x=>!marks[x.id]?.hidden&&!autoWhy(x));
+ const low=items.filter(x=>(marks[x.id]?.low||marks[x.id]?.urgent)&&!marks[x.id]?.hidden).sort((a,b)=>Number(!!marks[b.id]?.urgent)-Number(!!marks[a.id]?.urgent)),hidden=items.filter(x=>marks[x.id]?.hidden),auto=items.filter(x=>!marks[x.id]?.hidden&&autoWhy(x)),shown=items.filter(x=>!marks[x.id]?.hidden&&!autoWhy(x));
  const unmatched=used?[...new Set(rp.names.map(supName))].filter(n=>!items.some(x=>supKey(x.name)===supKey(n))).sort():[];
  const q=find.trim().toLowerCase(),match=x=>!q||x.name.toLowerCase().includes(q);
  const groups=[['Ingredients',shown.filter(x=>!isPackaging(x)&&match(x))],['Packaging and labels',shown.filter(x=>isPackaging(x)&&match(x))]];
- const copy=()=>{const text=low.map(x=>x.name).join('\n');(navigator.clipboard?navigator.clipboard.writeText(text):Promise.reject()).then(()=>setMsg('Copied the To order list.')).catch(()=>setMsg('Copying didn’t work on this device.'));};
- const row=x=>{const on=!!marks[x.id]?.low;return <div className="sup-row" key={x.id}><div className="sup-name"><strong>{x.name}</strong>{supCount(x.onHand)&&<small>{supCount(x.onHand)}</small>}</div><div className="sup-acts"><button className={'sup-low'+(on?' on':'')} aria-pressed={on} onClick={()=>mark(x.id,{low:!on})}>{on?'✓ Running low':'Running low'}</button><button className="t-link sup-hide" onClick={()=>mark(x.id,{hidden:true,low:false})} aria-label={'Hide '+x.name}>Hide</button></div></div>;};
+ const copy=()=>{const text=low.map(x=>(marks[x.id]?.urgent?'URGENT: ':'')+x.name).join('\n');(navigator.clipboard?navigator.clipboard.writeText(text):Promise.reject()).then(()=>setMsg('Copied the To order list.')).catch(()=>setMsg('Copying didn’t work on this device.'));};
+ const row=x=>{const on=!!marks[x.id]?.low,urg=!!marks[x.id]?.urgent;return <div className="sup-row" key={x.id}><div className="sup-name"><strong>{x.name}</strong>{supCount(x.onHand)&&<small>{supCount(x.onHand)}</small>}</div><div className="sup-acts"><button className={'sup-low'+(on?' on':'')} aria-pressed={on} onClick={()=>mark(x.id,{low:!on})}>{on?'✓ Running low':'Running low'}</button><button className={'sup-low sup-urg'+(urg?' on':'')} aria-pressed={urg} onClick={()=>mark(x.id,{urgent:!urg})}>{urg?'✓ Urgent':'Urgent'}</button><button className="t-link sup-hide" onClick={()=>mark(x.id,{hidden:true,low:false,urgent:false})} aria-label={'Hide '+x.name}>Hide</button></div></div>;};
  return <>
  {!data.shared&&<p className="to-test">Practice copy: this list is how SOS looked this morning, and your ticks and hides are saved on this phone or iPad only.</p>}
+ {data.shared&&!data.urgentReady&&<p className="to-test">Urgent marks are kept on this phone or iPad for now. They show on every device once the helper update is installed. Running low and Hide save for every device, as before.</p>}
  <p className="sup-recipal">{!rp||rp.loading?'Reading your active recipes in ReciPal…':rp.error==='notset'?'ReciPal isn’t connected to this copy yet, so nothing is hidden automatically.':rp.error?'ReciPal couldn’t be read just now, so nothing is hidden automatically.':!recipeHide?'Read '+rp.recipesRead+' active recipes from ReciPal, but their ingredient names didn’t match SOS, so no ingredients are hidden automatically.':'Read '+rp.recipesRead+' active recipes from ReciPal'+(rp.subRecipes?' and '+rp.subRecipes+' recipes inside them':'')+'. Ingredients they don’t use are under Hidden.'}</p>
  {msg&&<p className="t-muted" role="status">{msg}</p>}
  <SupFold id="order" title="To order" count={low.length} open={openMap.order} setOpen={setOpen}>{low.length>0&&<button className="t-link" onClick={copy}>Copy list</button>}
-  {!low.length&&<p className="t-muted">Nothing here yet. Tap Running low on anything you need to buy.</p>}
-  {low.map(x=><div className="sup-row" key={x.id}><div className="sup-name"><strong>{x.name}</strong></div><button className="t-link sup-hide" onClick={()=>mark(x.id,{low:false})}>Remove</button></div>)}</SupFold>
+  {!low.length&&<p className="t-muted">Nothing here yet. Tap Running low or Urgent on anything you need to buy.</p>}
+  {low.map(x=><div className="sup-row" key={x.id}><div className="sup-name"><strong className={marks[x.id]?.urgent?'t-red':''}>{x.name}</strong>{marks[x.id]?.urgent&&<small className="t-red">Urgent</small>}</div><button className="t-link sup-hide" onClick={()=>mark(x.id,{low:false,urgent:false})}>Remove</button></div>)}</SupFold>
  <input className="t-search" type="search" placeholder="Find an ingredient or supply" value={find} onChange={e=>setFind(e.target.value)} aria-label="Find an ingredient or supply"/>
  {groups.map(([title,list])=><SupFold key={title} id={title} title={title} count={list.length} open={q?true:openMap[title]} setOpen={setOpen}>{!list.length&&<p className="t-muted">{q?'Nothing matches that.':'Nothing to show.'}</p>}{list.map(row)}</SupFold>)}
  {(hidden.length+auto.length)>0&&<details className="t-card sup-hidden" open={!!openMap.hidden} onToggle={e=>{const now=e.currentTarget.open;if(now!==!!openMap.hidden)setOpen('hidden',now);}}><summary>Hidden items ({hidden.length+auto.length})</summary>
@@ -150,7 +163,7 @@ function RecipeList(){
  {order.map(n=><div className="recipe-row" key={n}><strong>{n}</strong><span className="recipe-sizes">{KITCHEN_BATCH_SIZES[n].map(x=><a key={x.recipeId} className="recipe-btn" href={recipeUrl(x.recipeId)} target="_blank" rel="noopener noreferrer">{SHORTBREAD.includes(n)?'Recipe':recipeSizeLabel(x.size)}</a>)}</span></div>)}</section>;
 }
 function PlanEditor({workspace,extras=[]}){
- const [edits,setEdits]=useState({}),[message,setMessage]=useState(''),[saving,setSaving]=useState(false);
+ const [edits,setEdits]=useState({}),[message,setMessage]=useState(''),[saving,setSaving]=useState(false),[openRow,setOpenRow]=useState(null);
  const data={...workspace.data,plan:workspace.data.plan.filter(r=>shown(workspace.data,r.flavor))};
  async function save(){
   setSaving(true);setMessage('');
@@ -166,28 +179,41 @@ function PlanEditor({workspace,extras=[]}){
  const pickSize=(r,n)=>setEdits(old=>{const prev=old[r.flavor]||{batchSize:r.batchSize,plannedBatches:r.plannedBatches,expected:[r.batchSize,r.plannedBatches]};return {...old,[r.flavor]:{...prev,batchSize:n,plannedBatches:typeof prev.plannedBatches==='number'?prev.plannedBatches:0}};});
  const SIZE_CHOICES=[[32,'Small'],[40,'Just me'],[50,'Two of us']];
  const estimate=(r,size)=>{if(typeof r.needed!=='number'||!(size>0))return r.batchesNeeded;if(size===r.batchSize)return r.batchesNeeded;const exact=r.needed/size;const roundsUp=typeof r.batchesNeeded==='number'&&r.batchSize>0&&r.batchesNeeded===Math.ceil(r.needed/r.batchSize);return roundsUp?Math.ceil(exact):exact;};
+ // Compact What to bake (Kevin, Dec 16: "a more compact form"): one line per flavor, the ones that need
+ // baking first. Tap a line for its details. Two lines side by side on a wide screen.
+ const needs=r=>typeof r.needed==='number'&&r.needed>0;
+ const ordered=[...data.plan].map((r,i)=>({r,i})).sort((a,b)=>(Number(needs(b.r))-Number(needs(a.r)))||(needs(a.r)&&needs(b.r)?b.r.needed-a.r.needed:a.i-b.i)).map(x=>x.r);
+ const extraOrdered=[...extras].sort((a,b)=>(Number((b.stillToBake||0)>0)-Number((a.stillToBake||0)>0))||((b.stillToBake||0)-(a.stillToBake||0)));
+ const toggle=k=>setOpenRow(o=>o===k?null:k);
+ const nums=(waiting,stock,toBake)=><span className="pc-nums"><span>Waiting <b>{displayNumber(waiting)}</b></span><span>In stock <b>{displayNumber(stock)}</b></span><span>To bake <b>{displayNumber(toBake)}</b></span></span>;
  return <section className="panel plan-editor"><h3>Plan for {data.planDate}</h3>
- <fieldset disabled={saving} style={{border:0,padding:0}}>{data.plan.map(r=>{
+ <p className="pc-tip">Tap a flavor’s name for its details. Pick a batch size, then Save plan at the bottom.</p>
+ <fieldset disabled={saving} style={{border:0,padding:0}}><div className="pc-list">{ordered.map(r=>{
   const e=edits[r.flavor],value=e||{batchSize:r.batchSize,plannedBatches:r.plannedBatches};
   const change=(key,v)=>setEdits(old=>({...old,[r.flavor]:{...(old[r.flavor]||{batchSize:r.batchSize,plannedBatches:r.plannedBatches,expected:[r.batchSize,r.plannedBatches]}),[key]:v===''?'':Number(v)}}));
-  return <article className="plan-card" key={r.flavor}>
-  <div className="plan-name"><h3>{r.flavor}</h3>{typeof r.needed==='number'&&r.needed>0&&<span className="badge b-pend">More needed</span>}</div>
-  <div className="plan-numbers"><Figure label="Customers waiting" value={r.waiting}/><Figure label="In stock" value={r.stockEquivalent}/><Figure label="Still to bake" value={r.needed}/><Figure label="Batches estimated" value={estimate(r,value.batchSize)}/></div>
-  <div className="planning-row"><label>Batch size{SHORTBREAD.includes(r.flavor)?<input aria-label={r.flavor+' planning batch size'} type="number" inputMode="decimal" min="0.01" step="any" value={value.batchSize??''} onChange={ev=>change('batchSize',ev.target.value)}/>:<select aria-label={r.flavor+' planning batch size'} value={String(value.batchSize??'')} onChange={ev=>pickSize(r,Number(ev.target.value))}>{!SIZE_CHOICES.some(([n])=>n===value.batchSize)&&<option value={String(value.batchSize??'')} disabled={!(value.batchSize>0)}>{value.batchSize>0?displayNumber(value.batchSize)+' (as saved)':'Pick a size'}</option>}{SIZE_CHOICES.map(([n,l])=><option key={n} value={n}>{n} · {l}</option>)}</select>}</label><label>Planned batches<input aria-label={r.flavor+' planned batches'} type="number" inputMode="decimal" min="0" step="any" value={value.plannedBatches??''} onChange={ev=>change('plannedBatches',ev.target.value)}/></label></div>
-  <RecipeButton flavor={r.flavor} size={value.batchSize}/>
-  <details><summary>Package quantities and plan details</summary><div className="package-details"><p>Stock: regular / single {displayNumber(r.stock.s45)} · 15 oz {displayNumber(r.stock.s15)} · 45 oz {displayNumber(r.stock.s450)}</p><p>Waiting: regular / single {displayNumber(r.demand.s45)} · 15 oz {displayNumber(r.demand.s15)} · 45 oz {displayNumber(r.demand.s450)} · 2 oz {displayNumber(r.demand.s2)}</p><p>Plan’s batch size: {displayNumber(r.batchSize)} · Planned batches: {displayNumber(r.plannedBatches)} · Planned output: {displayNumber(r.plannedOutput)}</p><p>{r.demandStatus}</p>{(r.packageStock||[]).map(p=><p key={p.itemId}>{p.label}: stock {displayNumber(p.stock)} · waiting {displayNumber(p.demand)}</p>)}</div></details>
-  {r.stockStatus&&<p className="notice">{r.stockStatus}</p>}
-  {Object.values(r.stock).some(x=>typeof x==='number'&&x<0)&&<p className="notice">A stock figure is negative and needs attention. It has been kept visible.</p>}
+  const warn=!!r.stockStatus||Object.values(r.stock).some(x=>typeof x==='number'&&x<0),open=openRow===r.flavor;
+  return <article className={'pc-line'+(needs(r)?' pc-need':'')+(open?' pc-open':'')} key={r.flavor}>
+  <button type="button" className="pc-head" aria-expanded={open} onClick={()=>toggle(r.flavor)}><span className="pc-name"><strong>{r.flavor}</strong>{warn&&<span className="pc-warn" aria-label="Needs attention">!</span>}<span className="pc-chev" aria-hidden="true">{open?'▴':'▾'}</span></span>{nums(r.waiting,r.stockEquivalent,r.needed)}</button>
+  <div className="pc-ctrl"><label className="pc-size"><span>Batch</span>{SHORTBREAD.includes(r.flavor)?<input aria-label={r.flavor+' planning batch size'} type="number" inputMode="decimal" min="0.01" step="any" value={value.batchSize??''} onChange={ev=>change('batchSize',ev.target.value)}/>:<select aria-label={r.flavor+' planning batch size'} value={String(value.batchSize??'')} onChange={ev=>pickSize(r,Number(ev.target.value))}>{!SIZE_CHOICES.some(([n])=>n===value.batchSize)&&<option value={String(value.batchSize??'')} disabled={!(value.batchSize>0)}>{value.batchSize>0?displayNumber(value.batchSize)+' (as saved)':'Pick'}</option>}{SIZE_CHOICES.map(([n,l])=><option key={n} value={n}>{n} · {l}</option>)}</select>}</label><RecipeButton flavor={r.flavor} size={value.batchSize}/></div>
+  {open&&<div className="pc-more">
+   <div className="plan-numbers"><Figure label="Customers waiting" value={r.waiting}/><Figure label="In stock" value={r.stockEquivalent}/><Figure label="Still to bake" value={r.needed}/><Figure label="Batches estimated" value={estimate(r,value.batchSize)}/></div>
+   <label className="pc-planned">Planned batches<input aria-label={r.flavor+' planned batches'} type="number" inputMode="decimal" min="0" step="any" value={value.plannedBatches??''} onChange={ev=>change('plannedBatches',ev.target.value)}/></label>
+   <div className="package-details"><p>Stock: regular / single {displayNumber(r.stock.s45)} · 15 oz {displayNumber(r.stock.s15)} · 45 oz {displayNumber(r.stock.s450)}</p><p>Waiting: regular / single {displayNumber(r.demand.s45)} · 15 oz {displayNumber(r.demand.s15)} · 45 oz {displayNumber(r.demand.s450)} · 2 oz {displayNumber(r.demand.s2)}</p><p>Plan’s batch size: {displayNumber(r.batchSize)} · Planned batches: {displayNumber(r.plannedBatches)} · Planned output: {displayNumber(r.plannedOutput)}</p><p>{r.demandStatus}</p>{(r.packageStock||[]).map(p=><p key={p.itemId}>{p.label}: stock {displayNumber(p.stock)} · waiting {displayNumber(p.demand)}</p>)}</div>
+   {r.stockStatus&&<p className="notice">{r.stockStatus}</p>}
+   {Object.values(r.stock).some(x=>typeof x==='number'&&x<0)&&<p className="notice">A stock figure is negative and needs attention. It has been kept visible.</p>}
+  </div>}
   </article>;
- })}{extras.map(f=>{const size=USUAL_BATCH,batches=typeof f.stillToBake==='number'?Math.ceil(f.stillToBake/size):null;
-  return <article className="plan-card" key={'new-'+f.flavor}>
-  <div className="plan-name"><h3>{f.flavor}</h3>{(f.example||isNewFlavor(f.flavor))&&<span className="badge b-new">New</span>}{typeof f.stillToBake==='number'&&f.stillToBake>0&&<span className="badge b-pend">More needed</span>}</div>
-  {f.example&&<p className="help">Example only, on this test copy. Made-up numbers, to show how a new item looks.</p>}
-  <div className="plan-numbers"><Figure label="Customers waiting" value={f.waiting}/><Figure label="In stock" value={f.inStock}/><Figure label="Still to bake" value={f.stillToBake}/><Figure label="Batches estimated" value={batches}/></div>
-  <RecipeButton flavor={f.flavor} size={size}/>
-  <p className="help">{f.returning?'On an order while it’s turned off in Products shown. Turn it on there to plan its batches.':'Picked up from SOS on its own. Batches estimated use a batch of 40.'}</p>
-  <details><summary>Package quantities</summary><div className="package-details">{f.packs.map(p=><p key={p.itemId+p.size}>{p.size}: waiting {displayNumber(p.waiting)} · stock {displayNumber(p.stock)}</p>)}{f.inStock===null&&<p>Stock for this one isn’t in the saved SOS stock list yet, so still to bake can’t be worked out.</p>}</div></details>
-  </article>;})}<button className="sub-btn" disabled={!Object.keys(edits).length||saving||Object.values(edits).some(e=>typeof e.batchSize!=='number'||e.batchSize<=0||typeof e.plannedBatches!=='number'||e.plannedBatches<0)} onClick={save}>{saving?'Saving plan…':'Save plan'}</button></fieldset>
+ })}{extraOrdered.map(f=>{const size=USUAL_BATCH,batches=typeof f.stillToBake==='number'?Math.ceil(f.stillToBake/size):null,k='new-'+f.flavor,open=openRow===k;
+  return <article className={'pc-line'+((f.stillToBake||0)>0?' pc-need':'')+(open?' pc-open':'')} key={k}>
+  <button type="button" className="pc-head" aria-expanded={open} onClick={()=>toggle(k)}><span className="pc-name"><strong>{f.flavor}</strong>{(f.example||isNewFlavor(f.flavor))&&<span className="badge b-new">New</span>}<span className="pc-chev" aria-hidden="true">{open?'▴':'▾'}</span></span>{nums(f.waiting,f.inStock,f.stillToBake)}</button>
+  <div className="pc-ctrl"><span className="pc-size"><span>Batch</span><strong>40</strong></span><RecipeButton flavor={f.flavor} size={size}/></div>
+  {f.example&&<p className="help">Example only, on this practice copy. Made-up numbers, to show how a new item looks.</p>}
+  {open&&<div className="pc-more">
+   <div className="plan-numbers"><Figure label="Customers waiting" value={f.waiting}/><Figure label="In stock" value={f.inStock}/><Figure label="Still to bake" value={f.stillToBake}/><Figure label="Batches estimated" value={batches}/></div>
+   <p className="help">{f.returning?'On an order while it’s turned off in Products shown. Turn it on there to plan its batches.':'Picked up from SOS on its own. Batches estimated use a batch of 40.'}</p>
+   <div className="package-details">{f.packs.map(p=><p key={p.itemId+p.size}>{p.size}: waiting {displayNumber(p.waiting)} · stock {displayNumber(p.stock)}</p>)}{f.inStock===null&&<p>Stock for this one isn’t in the saved SOS stock list yet, so still to bake can’t be worked out.</p>}</div>
+  </div>}
+  </article>;})}</div><button className="sub-btn" disabled={!Object.keys(edits).length||saving||Object.values(edits).some(e=>typeof e.batchSize!=='number'||e.batchSize<=0||typeof e.plannedBatches!=='number'||e.plannedBatches<0)} onClick={save}>{saving?'Saving plan…':'Save plan'}</button></fieldset>
  {message&&<p role="status" className="help">{message}</p>}</section>;
 }
 // New items: crackers on open SOS orders that What needs baking doesn't count yet (a new flavor, or a
@@ -219,7 +245,7 @@ function PlanView({workspace,onKitchen,inventoryOnly=false}){
  <details><summary>Package quantities and plan details</summary><div className="package-details"><p>Stock: regular / single {displayNumber(r.stock.s45)} · 15 oz {displayNumber(r.stock.s15)} · 45 oz {displayNumber(r.stock.s450)}</p><p>Waiting: regular / single {displayNumber(r.demand.s45)} · 15 oz {displayNumber(r.demand.s15)} · 45 oz {displayNumber(r.demand.s450)} · 2 oz {displayNumber(r.demand.s2)}</p><p>Plan’s batch size: {displayNumber(r.batchSize)} · Planned batches: {displayNumber(r.plannedBatches)} · Planned output: {displayNumber(r.plannedOutput)}</p><p>{r.demandStatus}</p>{(r.packageStock||[]).map(p=><p key={p.itemId}>{p.label}: stock {displayNumber(p.stock)} · waiting {displayNumber(p.demand)}</p>)}</div></details></>}
  {r.stockStatus&&<p className="notice">{r.stockStatus}</p>}
  {Object.values(r.stock).some(x=>typeof x==='number'&&x<0)&&<p className="notice">A stock figure is negative and needs attention. It has been kept visible.</p>}
- </article>)}</div>}{!inventoryOnly&&<button className="sub-btn" onClick={onKitchen}>Record a completed bake</button>}
+ </article>)}</div>}
  </>}</>;
 }
 function Figure({label,value}){return <div><span>{label}</span><strong>{displayNumber(value)}</strong></div>;}
@@ -253,7 +279,7 @@ function weekFigures(rows,plan,extras,todayKey){
  const nights=rows.map(r=>{
   if(r.noBake||!r.flavor)return {...r,parts:[]};
   const names=splitFlavors(r.flavor,known);
-  const parts=names.map(n=>{const k=flavorKey(n),v=info.get(k);return {name:n,key:k,known:!!v,bags:((v&&v.size)||USUAL_BATCH)/names.length,owed:v?v.waiting:null,needed:v?v.needed:null};});
+  const parts=names.map(n=>{const k=flavorKey(n),v=info.get(k);return {name:n,key:k,known:!!v,bags:((r.size)||(v&&v.size)||USUAL_BATCH)/names.length,owed:v?v.waiting:null,needed:v?v.needed:null};});
   if(r.date>=todayKey)parts.forEach(p=>{if(p.key in left)left[p.key]-=p.bags;});
   return {...r,parts};
  });
@@ -266,27 +292,79 @@ function weekFigures(rows,plan,extras,todayKey){
  if(!swap){for(let i=0;i<ahead.length&&!swap;i++)for(let j=i+1;j<ahead.length&&!swap;j++){const a=ahead[i].parts[0].name,b=ahead[j].parts[0].name;if(flavorStep(a)>flavorStep(b))swap=`${ahead[i].day}'s ${a} comes before ${ahead[j].day}'s ${b}. Swapping those two nights keeps your usual flavor order.`;}}
  return {nights,short,swap};
 }
+// Dec 16 (Kevin: "I need to be able to change on the fly to make it a 50"): when the planner helper is
+// connected, this week's nights come from it, so each bake can be tapped to pick 32, 40 or 50. The size is
+// saved with that night on Bake Days (helper version 13), so every device agrees. Without the helper it
+// falls back to the read-only Bake Days feed, as before.
 function BakeWeek({onView,workspace}){
- const [week,setWeek]=useState(null),[state,setState]=useState('loading');
- const load=useCallback(()=>{fetch('/api/week').then(r=>r.json()).then(r=>{if(r.success){setWeek(r);setState('ok');
- }else setState(r.notSetUp?'notset':'error');}).catch(()=>setState('error'));},[]);
+ const [week,setWeek]=useState(null),[state,setState]=useState('loading'),[live,setLive]=useState(null),[sizes,setSizes]=useState(readSizes),[pick,setPick]=useState(null),[note,setNote]=useState('');
+ const load=useCallback(()=>{
+  fetch('/api/week').then(r=>r.json()).then(r=>{if(r.success){setWeek(r);setState('ok');}else setState(r.notSetUp?'notset':'error');}).catch(()=>setState('error'));
+  const t=nyKey(new Date()),from=weekStart(t),to=addDays(from,6);
+  fetch(`/api/planner?from=${from}&to=${to}`).then(r=>r.json()).then(r=>setLive(r&&r.success&&r.live?{from,to,today:t,nights:r.nights||[]}:null)).catch(()=>setLive(null));
+ },[]);
  useEffect(()=>{load();const visible=()=>{if(document.visibilityState==='visible')load();};document.addEventListener('visibilitychange',visible);return()=>document.removeEventListener('visibilitychange',visible);},[load]);
  const items=useNewItems(workspace||{});
- const rows=state==='ok'?week.days.flatMap(d=>d.nights.filter(n=>!n.noBake).map((n,i)=>({...n,key:d.date+':'+i,day:d.label.split(',')[0],isToday:d.isToday}))):[];
+ const ready=!!live||state==='ok',todayKey=live?live.today:(week&&week.today);
+ const rows=live?live.nights.filter(n=>n.date>=live.from&&n.date<=live.to&&nightKind(n).kind!=='nobake').map((n,i)=>({id:n.id,date:n.date,flavor:nightKind(n).flavor,start:n.start,end:n.end,size:nightSize(n,sizes),key:(n.id||n.date)+':'+i,day:fmtKey(n.date,{weekday:'short'}),isToday:n.date===live.today}))
+  :state==='ok'?week.days.flatMap(d=>d.nights.filter(n=>!n.noBake).map((n,i)=>({...n,key:d.date+':'+i,day:d.label.split(',')[0],isToday:d.isToday}))):[];
  const data=workspace&&workspace.data,plan=data?data.plan.filter(r=>shown(data,r.flavor)):null;
  const onPage=new Set((plan||[]).map(r=>flavorKey(r.flavor))),extras=items?items.flavors.filter(f=>!onPage.has(flavorKey(f.flavor))):[];
- const fig=plan&&state==='ok'?weekFigures(rows,plan,extras,week.today):null;
+ const fig=plan&&ready?weekFigures(rows,plan,extras,todayKey):null;
  const line=n=>{if(!fig||!n.parts.length)return null;return n.parts.map((p,i)=><span key={i} className="t-fig">{n.parts.length>1?p.name+' — ':''}Batch: {displayNumber(Math.round(p.bags))} bags{p.known?(typeof p.owed==='number'?<> · Owed: {displayNumber(Math.round(p.owed))} bags</>:null):<> · not in What needs baking yet</>}</span>);};
+ const sized=(size,shared)=>{const n=pick;setPick(null);if(shared)setLive(l=>l&&{...l,nights:l.nights.map(x=>x.id===n.id?{...x,size}:x)});setSizes(readSizes());setNote(`${n.flavor} on ${fmtKey(n.date,{weekday:'short',month:'short',day:'numeric'})} is now a batch of ${size}.`+(shared?'':' Saved on this phone or iPad only for now; it shows on every device once the helper update is installed.'));};
  return <section className="t-card"><div className="t-head"><h3>Baking this week</h3><small>from your Bake Days calendar</small></div>
- {state==='loading'&&<p className="t-muted">Loading Bake Days…</p>}
- {state==='notset'&&<p className="t-muted">The bake week isn't set up yet.</p>}
- {state==='error'&&<p className="t-muted">Bake Days couldn't be read right now. The rest of Today still works.</p>}
- {state==='ok'&&!rows.length&&<p className="t-muted">No bake nights on Bake Days this week.</p>}
- {rows.map((r,i)=>{const n=fig?fig.nights[i]:null;return <div className={'t-row t-wk'+(r.isToday?' t-today':'')} key={r.key}><strong className="t-day">{r.isToday?'Tonight':r.day}</strong><span className="t-main">{r.noBake?'No bake':(r.flavor||'Flavor not set yet')}{n&&line(n)}</span><span className="t-side">{r.start?r.start+(r.end?'–'+r.end:''):''}</span></div>;})}
- {state==='ok'&&rows.length>0&&!fig&&workspace&&<p className="t-muted">{workspace.error?'Bag counts are unavailable right now; What needs baking couldn’t be read.':'Loading bag counts…'}</p>}
+ {!ready&&state==='loading'&&<p className="t-muted">Loading Bake Days…</p>}
+ {!ready&&state==='notset'&&<p className="t-muted">The bake week isn't set up yet.</p>}
+ {!ready&&state==='error'&&<p className="t-muted">Bake Days couldn't be read right now. The rest of Today still works.</p>}
+ {ready&&!rows.length&&<p className="t-muted">No bake nights on Bake Days this week.</p>}
+ {note&&<p className="t-saved" role="status">{note}</p>}
+ {rows.map((r,i)=>{const n=fig?fig.nights[i]:null,tap=!!(live&&r.id&&r.flavor);const inner=<><strong className="t-day">{r.isToday?'Tonight':r.day}</strong><span className="t-main">{r.flavor||'Flavor not set yet'}{n&&line(n)}</span><span className="t-side">{r.start?r.start+(r.end?'–'+r.end:''):''}{tap&&<em className="t-size">{r.size?'Batch of '+r.size:'Pick size'} ›</em>}</span></>;
+  return tap?<button type="button" className={'t-row t-wk t-tap'+(r.isToday?' t-today':'')} key={r.key} onClick={()=>{setNote('');setPick(r);}}>{inner}</button>:<div className={'t-row t-wk'+(r.isToday?' t-today':'')} key={r.key}>{inner}</div>;})}
+ {ready&&rows.length>0&&!fig&&workspace&&<p className="t-muted">{workspace.error?'Bag counts are unavailable right now; What needs baking couldn’t be read.':'Loading bag counts…'}</p>}
  {fig&&<div className="t-sum"><p><strong>Still short after this week’s bakes:</strong> {fig.short.length?fig.short.slice(0,6).map(s=>`${s.name} ${displayNumber(s.bags)}`).join(' · ')+(fig.short.length>6?` · and ${fig.short.length-6} more`:''):'nothing. This week covers what customers are waiting on.'}</p>{fig.short.length>0&&<p className="t-muted">Bags, from What needs baking, after the bakes from today on.</p>}{fig.swap&&<p><strong>Idea:</strong> {fig.swap}</p>}</div>}
+ {live&&rows.some(r=>r.id&&r.flavor)&&<p className="t-muted">Tap a bake to change its batch size.</p>}
  {onView&&<button className="t-link" onClick={()=>onView('planning')}>Plan bakes ›</button>}
+ {pick&&<SizeSheet night={pick} flavor={pick.flavor} current={pick.size} onClose={()=>setPick(null)} onSaved={sized}/>}
  </section>;
+}
+// Projects at a glance on Today (Kevin, Dec 16: "a quick project overview"): how many are being worked on,
+// waiting on others and waiting for his check, then the top three that need his check. From the Projects tab
+// only, so things In Development don't show here. Tapping opens Projects.
+const pjYes=p=>/^y(es)?\b/i.test(String(p.check||'').trim());
+const clip=(t,n)=>{t=String(t||'').trim();return t.length>n?t.slice(0,n-1).replace(/\s+\S*$/,'')+'…':t;};
+function ProjectGlance({onView}){
+ const [list,setList]=useState(null),[state,setState]=useState('loading');
+ useEffect(()=>{fetch('/api/planner?want=projects').then(r=>r.json()).then(r=>{if(r.success&&Array.isArray(r.projects)){setList(r.projects);setState('ok');}else setState(r.notSetUp||r.notReady?'notset':'error');}).catch(()=>setState('error'));},[]);
+ const live=list?list.filter(p=>pjStage(p)!=='aside'):[];
+ const need=live.filter(pjYes).sort((a,b)=>(pjDay(b.last)||0)-(pjDay(a.last)||0));
+ const count=k=>live.filter(p=>pjStage(p)===k).length;
+ return <section className="t-card"><div className="t-head"><h3>Projects</h3><small>a quick overview</small></div>
+ {state==='loading'&&<p className="t-muted">Loading your projects…</p>}
+ {state==='notset'&&<p className="t-muted">Your project list isn't connected yet.</p>}
+ {state==='error'&&<p className="t-muted">Your projects couldn't be read right now.</p>}
+ {state==='ok'&&<><div className="t-counts"><button type="button" onClick={()=>onView('projects')}><b>{count('make')}</b><span>working on now</span></button><button type="button" onClick={()=>onView('projects')}><b>{count('wait')}</b><span>waiting on others</span></button><button type="button" onClick={()=>onView('projects')}><b>{need.length}</b><span>need your check</span></button></div>
+  {need.length>0&&<p className="t-sub">Need your check</p>}
+  {need.slice(0,3).map((p,i)=><button type="button" className="t-pj" key={p.name+':'+i} onClick={()=>onView('projects')}><strong>{p.name}</strong>{p.next&&<span>{clip(p.next,140)}</span>}</button>)}
+  {!need.length&&<p className="t-muted">Nothing needs your check right now.</p>}
+  {need.length>3&&<p className="t-muted">and {need.length-3} more need your check.</p>}</>}
+ <button className="t-link" onClick={()=>onView('projects')}>All projects ›</button></section>;
+}
+// To order on Today (Kevin, Dec 16): only what he marked himself in Kitchen > Supplies as Running low or
+// Urgent, urgent first. Never SOS stock levels (his words: "it can't be overwhelming").
+function ToOrderCard({onView}){
+ const [state,setState]=useState('loading'),[list,setList]=useState([]);
+ useEffect(()=>{fetch('/api/supplies').then(r=>r.json()).then(r=>{if(!r.success||!Array.isArray(r.items)){setState(r&&r.notReady?'notset':'error');return;}const marks=mergedMarks(r);
+  const out=r.items.filter(isSupply).map(x=>({id:String(x.id),name:supName(x.name)})).filter(x=>{const m=marks[x.id];return m&&(m.low||m.urgent)&&!m.hidden;}).map(x=>({...x,urgent:!!marks[x.id].urgent})).sort((a,b)=>(Number(b.urgent)-Number(a.urgent))||a.name.toLowerCase().localeCompare(b.name.toLowerCase()));
+  setList(out);setState('ok');}).catch(()=>setState('error'));},[]);
+ return <section className="t-card"><div className="t-head"><h3>To order</h3>{state==='ok'&&list.length>0&&<small>{list.length} {list.length===1?'item':'items'}</small>}</div>
+ {state==='loading'&&<p className="t-muted">Loading your supplies…</p>}
+ {state==='notset'&&<p className="t-muted">The supplies list isn’t set up yet.</p>}
+ {state==='error'&&<p className="t-muted">Your supplies couldn’t be read right now.</p>}
+ {state==='ok'&&!list.length&&<p className="t-muted">Nothing to order.</p>}
+ {list.slice(0,5).map(x=><button type="button" className="t-row t-tap" key={x.id} onClick={()=>onView('supplies')}><span className={'t-main'+(x.urgent?' t-red':'')}>{x.name}</span>{x.urgent&&<span className="t-urgent">Urgent</span>}</button>)}
+ {list.length>5&&<p className="t-muted">and {list.length-5} more</p>}
+ <button className="t-link" onClick={()=>onView('supplies')}>Open Supplies ›</button></section>;
 }
 // Recent orders: open or closed comes from SOS, read through the planner helper. If that can't be
 // reached, fall back to the old list from the Orders tab, whose Status column isn't kept up to date.
@@ -304,12 +382,16 @@ function TodayView({workspace,onKitchen,onView}){
  const lastStatus=s=>s==='POSTED'?'Reached SOS':s==='ATTENTION'?'Needs attention':s==='LEGACY'?'Earlier bake':'Waiting for SOS';
  return <div className="today">
  <h2 className="t-hello">{greeting()}</h2>
+ <div className="t-record"><button className="t-gold" onClick={onKitchen}>Record a completed bake</button>{last&&<div className="t-last"><span>Last bake: {lastNames}{lastBags>0?', '+displayNumber(lastBags)+' bags':''}</span><span className={'t-pill'+(last.status==='POSTED'?' t-ok':'')}>{lastStatus(last.status)}</span></div>}</div>
+ <div className="t-pair t-top">
  <BakeWeek onView={onView} workspace={workspace}/>
+ <ProjectGlance onView={onView}/>
+ </div>
  <div className="t-pair">
  <section className="t-card"><div className="t-head"><h3>Recent orders</h3></div>{orderError&&<p className="t-muted">{orderError}</p>}{!orders&&!orderError&&<p className="t-muted">Loading orders…</p>}{orders?.length===0&&<p className="t-muted">No orders to show.</p>}{orders?.slice(0,3).map((o,i)=><div className="t-row" key={`${o.id}:${i}`}><span className="t-main">{o.customer}</span><span className="t-side">{o.status}</span></div>)}<button className="t-link" onClick={()=>onView('orders')}>All orders ›</button></section>
+ <ToOrderCard onView={onView}/>
  <section className="t-card"><div className="t-head"><h3>To reply to</h3></div><p className="t-muted">Shop emails waiting on your answer will show here once email reading is added.</p></section>
  </div>
- <section className="t-card"><div className="t-head"><h3>Log a bake</h3></div><p className="t-muted">Opens Kitchen, the same Bake Reporter you use now.</p><div className="t-bake"><button className="t-gold" onClick={onKitchen}>Record a completed bake</button>{last&&<div className="t-last"><span>Last bake: {lastNames}{lastBags>0?', '+displayNumber(lastBags)+' bags':''}</span><span className={'t-pill'+(last.status==='POSTED'?' t-ok':'')}>{lastStatus(last.status)}</span></div>}</div></section>
  </div>;
 }
 const money=v=>'$'+Number(v||0).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2});
@@ -380,6 +462,34 @@ function ProjectCard({p,sunday,stage}){
   </div>
   {p.where&&<div className="pj-where">{p.where}</div>}
  </article>;
+}
+// Projects area (Kevin, Dec 16): two lists. Projects is the Projects tab; In Development is a separate
+// "In Development" tab for new flavors, packaging and other things still being tried out.
+function ProjectsArea({tab,setTab}){
+ return <>{<div className="today pj-switch"><ViewSwitch label="Projects view" value={tab} onPick={setTab} options={[['projects','Projects'],['dev','In Development']]}/></div>}{tab==='dev'?<InDevView/>:<ProjectsView/>}</>;
+}
+const DEV_KINDS=[['flavor','Flavors'],['packaging','Packaging'],['other','Other']];
+const devKind=p=>{const k=pjLow(p.kind);return k.startsWith('flavor')?'flavor':k.startsWith('packag')?'packaging':'other';};
+function InDevView(){
+ const [list,setList]=useState(null),[state,setState]=useState('loading');
+ useEffect(()=>{fetch('/api/planner?want=indev').then(r=>r.json()).then(r=>{if(r.success&&Array.isArray(r.items)){setList(r.items);setState('ok');}else setState(r.notReady?'notready':r.notSetUp?'notset':'error');}).catch(()=>setState('error'));},[]);
+ return <div className="today pj">
+  <h2 className="t-hello">In Development</h2>
+  <p className="pj-note">New flavors, packaging and other things still being tried out, kept apart from your Projects. From the In Development tab of your order sheet.</p>
+  {state==='loading'&&<section className="t-card"><p className="t-muted">Loading…</p></section>}
+  {state==='notready'&&<section className="t-card"><p className="t-muted">Your In Development list is set up in your order sheet (Bacon Cheddar, Chocolate Lavender and Gluten-Free Crackers so far). Shop Book needs a small helper update before it can show it here.</p></section>}
+  {state==='notset'&&<section className="t-card"><p className="t-muted">Your In Development list isn't connected yet.</p></section>}
+  {state==='error'&&<section className="t-card"><p className="t-muted">Your In Development list couldn't be read right now. Try again in a minute.</p></section>}
+  {state==='ok'&&!list.length&&<section className="t-card"><p className="t-muted">Nothing in development right now.</p></section>}
+  {state==='ok'&&DEV_KINDS.map(([k,title])=>{const items=list.filter(p=>devKind(p)===k);if(!items.length)return null;
+   return <section key={k} className="dev-group"><h3 className="dev-title">{title} <small>{items.length}</small></h3><div className="pj-cards">{items.map((p,i)=><article className="pj-card dev-card" key={p.name+':'+i}>
+    <h3>{p.name}</h3>
+    {p.stage&&<p className="dev-stage">{p.stage}</p>}
+    {p.next&&<p><strong>Next step:</strong> {p.next}</p>}
+    <div className="pj-meta"><span className="pj-tag pj-oth">{p.kind||'Other'}</span>{p.last&&<span>Last moved {pjShort(p.last)}</span>}</div>
+    {p.note&&<a className="recipe-btn dev-btn" href={'https://hjarni.com/notes/'+p.note} target="_blank" rel="noopener noreferrer">Open punch list</a>}
+   </article>)}</div></section>;})}
+ </div>;
 }
 function ProjectsView(){
  const [list,setList]=useState(null),[state,setState]=useState('loading'),[view,setView]=useState(pjReadView);
@@ -527,7 +637,7 @@ function planRange(view,anchor){
  if(view==='week'){const from=weekStart(anchor);return {from,to:addDays(from,6),days:[0,1,2,3,4,5,6].map(i=>addDays(from,i))};}
  const first=anchor.slice(0,8)+'01';const from=weekStart(first);const d=keyDate(first);const last=new Date(Date.UTC(d.getUTCFullYear(),d.getUTCMonth()+1,0,12)).toISOString().slice(0,10);const to=addDays(weekStart(last),6);const days=[];for(let k=from;k<=to;k=addDays(k,1))days.push(k);return {from,to,days};
 }
-function NightEditor({night,live,onClose,onSaved,preset}){
+function NightEditor({night,live,onClose,onSaved,preset,size,onSize}){
  const info=nightKind(night);const parts=(info.flavor||preset||'').split(' and ');
  const [one,setOne]=useState(PLAN_FLAVORS.includes(parts[0])?parts[0]:''),[two,setTwo]=useState(PLAN_FLAVORS.includes(parts[1])?parts[1]:''),[busy,setBusy]=useState(false),[msg,setMsg]=useState('');
  const save=async title=>{setBusy(true);setMsg('');try{const r=await fetch('/api/planner',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id:night.id,title})}).then(r=>r.json());if(r.success){onSaved(night.id,r.night?.title||title);}else setMsg(r.notSetUp?'Saving isn’t switched on yet.':(r.error||'That didn’t save. Nothing was changed.'));}catch(e){setMsg('That didn’t save. Nothing was changed.');}setBusy(false);};
@@ -542,7 +652,10 @@ function NightEditor({night,live,onClose,onSaved,preset}){
  <label className="pl-label">Second flavor (optional)<select value={two} onChange={e=>setTwo(e.target.value)}><option value="">None</option>{PLAN_FLAVORS.filter(f=>f!==one).map(f=><option key={f}>{f}</option>)}</select></label>
  <div className="pl-actions"><button className="t-gold" disabled={busy||!one} onClick={()=>save('Bake: '+picked.join(' and '))}>{busy?'Saving…':'Save to Bake Days'}</button>
  {info.kind==='planned'&&<button className="pl-plain" disabled={busy} onClick={()=>save('Bake')}>Clear flavor</button>}
- <button className="pl-plain" disabled={busy} onClick={()=>save('No bake')}>Mark No bake</button></div></>}
+ <button className="pl-plain" disabled={busy} onClick={()=>save('No bake')}>Mark No bake</button></div>
+ {info.kind==='planned'&&onSize&&<><div className="pl-label">Batch size for this bake</div>
+ <div className="pl-size" role="group" aria-label="Batch size">{BATCH_CHOICES.map(n=><button key={n} className={size===n?'on':''} aria-pressed={size===n} disabled={busy} onClick={async()=>{setBusy(true);setMsg('');const r=await saveNightSize(night.id,n);setBusy(false);if(r.ok)onSize(night.id,n,r.shared);else setMsg(r.error);}}>{n}</button>)}</div>
+ <p className="t-muted">Tap a size to save it straight away. You can change it any time, before or after baking.</p></>}</>}
  {canSave&&info.kind==='nobake'&&<div className="pl-actions"><button className="t-gold" disabled={busy} onClick={()=>save('Bake')}>{busy?'Saving…':'Reopen this night'}</button></div>}
  {msg&&<p role="alert" className="pl-note">{msg}</p>}
  </div></div>;
@@ -558,6 +671,28 @@ const readSkips=()=>{try{const v=JSON.parse(localStorage.getItem(SKIP_KEY)||'[]'
 // Batch size per night (32, 40 or 50), kept on this device only. Bake Days holds just the flavor.
 const BATCH_CHOICES=[32,40,50],USUAL_BATCH=40,SIZE_KEY='jc-night-batch-sizes-v1';
 const readSizes=()=>{try{const v=JSON.parse(localStorage.getItem(SIZE_KEY)||'{}');return v&&typeof v==='object'&&!Array.isArray(v)?v:{};}catch(e){return {};}};
+// Dec 16: a bake night's batch size is saved with that night on Bake Days ("Batch size: 50" in the event's
+// notes, by helper version 13), so every device agrees and it can change any time. Until that helper
+// version is installed, the size is kept on this device, as before.
+const saveDeviceSize=(id,size)=>{const s=readSizes();if(size)s[id]=size;else delete s[id];try{localStorage.setItem(SIZE_KEY,JSON.stringify(s));}catch(e){}};
+async function saveNightSize(id,size){
+ try{const r=await fetch('/api/planner',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({setSize:id,size})}).then(r=>r.json());
+  if(r.success){saveDeviceSize(id,0);return {ok:true,shared:true};}
+  if(r.notReady){saveDeviceSize(id,size);return {ok:true,shared:false};}
+  return {ok:false,error:r.error||'That batch size didn’t save. Nothing was changed.'};
+ }catch(e){return {ok:false,error:'That batch size didn’t save. Try again in a minute.'};}
+}
+const nightSize=(n,device)=>(n&&BATCH_CHOICES.includes(Number(n.size))?Number(n.size):null)||(n&&(device||{})[n.id])||null;
+function SizeSheet({night,flavor,current,onClose,onSaved}){
+ const [busy,setBusy]=useState(false),[msg,setMsg]=useState('');
+ const pick=async size=>{setBusy(true);setMsg('');const r=await saveNightSize(night.id,size);setBusy(false);if(r.ok)onSaved(size,r.shared);else setMsg(r.error);};
+ return <div className="pl-sheet" role="dialog" aria-modal="true" aria-label="Batch size for this bake" onClick={e=>{if(e.target===e.currentTarget)onClose();}}><div className="pl-sheet-box">
+ <div className="t-head"><h3>{flavor}</h3><button className="pl-x" onClick={onClose} aria-label="Close">✕</button></div>
+ <p className="t-muted">{fmtKey(night.date,{weekday:'long',month:'short',day:'numeric'})}. Pick the batch size for this bake. You can change it any time, before or after baking.</p>
+ <div className="pl-size" role="group" aria-label="Batch size">{BATCH_CHOICES.map(n=><button key={n} className={current===n?'on':''} aria-pressed={current===n} disabled={busy} onClick={()=>pick(n)}>{n}</button>)}</div>
+ {busy&&<p className="t-muted" role="status">Saving…</p>}{msg&&<p role="alert" className="pl-note">{msg}</p>}
+ </div></div>;
+}
 function flavorStep(f){const t=(f||'').toLowerCase();
  if(/bacon|garlic|dill/.test(t))return 4;
  if(/chocolate/.test(t)||t==='fire'||t==='ranch')return 3; // Fire and Ranch go later too (his Dec 3 answer)
@@ -605,7 +740,7 @@ function SuggestionSheet({night,s,busy,onAccept,onChange,onSkip,onClose}){
  <div className="pl-label">Batch size</div>
  <div className="pl-size" role="group" aria-label="Batch size">{BATCH_CHOICES.map(n=><button key={n} className={size===n?'on':''} aria-pressed={size===n} disabled={busy} onClick={()=>setSize(n)}>{n}</button>)}</div>
  <div className="pl-actions"><button className="t-gold" disabled={busy} onClick={()=>onAccept(size)}>{busy?'Saving…':'Accept'}</button><button className="pl-plain" disabled={busy} onClick={onChange}>Change</button><button className="pl-plain" disabled={busy} onClick={onSkip}>Skip</button></div>
- <p className="t-muted">Accept saves the flavor to Bake Days. The batch size is kept on this device. Skip leaves this night open with no suggestion.</p>
+ <p className="t-muted">Accept saves the flavor and the batch size with this night on Bake Days. Skip leaves this night open with no suggestion.</p>
  </div></div>;
 }
 // Press and hold (or drag with a mouse) to pick something up on the Planning calendar.
@@ -615,8 +750,8 @@ function useHoldDrag(ref,enabled,payload,dragApi){
  useEffect(()=>{const el=ref.current;if(!el||!enabled)return;const s=st.current;
  const begin=(x,y)=>{s.dragging=true;api.current.start(pay.current,x,y);};
  const finish=(x,y)=>{s.dragging=false;s.endedAt=Date.now();api.current.end(x,y);};
- const tStart=e=>{const t=e.touches[0];s.sx=t.clientX;s.sy=t.clientY;s.dragging=false;clearTimeout(s.timer);s.timer=setTimeout(()=>{begin(s.sx,s.sy);try{navigator.vibrate&&navigator.vibrate(10);}catch(e){}},350);};
- const tMove=e=>{const t=e.touches[0];if(s.dragging){e.preventDefault();api.current.move(t.clientX,t.clientY);}else if(Math.abs(t.clientX-s.sx)>8||Math.abs(t.clientY-s.sy)>8)clearTimeout(s.timer);};
+ const tStart=e=>{const t=e.touches[0];s.sx=t.clientX;s.sy=t.clientY;s.dragging=false;clearTimeout(s.timer);s.timer=setTimeout(()=>{begin(s.sx,s.sy);try{navigator.vibrate&&navigator.vibrate(10);}catch(e){}},300);};
+ const tMove=e=>{const t=e.touches[0];if(s.dragging){e.preventDefault();api.current.move(t.clientX,t.clientY);}else if(Math.abs(t.clientX-s.sx)>10||Math.abs(t.clientY-s.sy)>10)clearTimeout(s.timer);};
  const tEnd=e=>{clearTimeout(s.timer);if(s.dragging){e.preventDefault();const t=e.changedTouches[0];finish(t.clientX,t.clientY);}};
  const tCancel=()=>{clearTimeout(s.timer);if(s.dragging)finish(null,null);};
  const mMove=e=>{if(!s.down)return;if(!s.dragging&&(Math.abs(e.clientX-s.sx)>5||Math.abs(e.clientY-s.sy)>5))begin(e.clientX,e.clientY);if(s.dragging)api.current.move(e.clientX,e.clientY);};
@@ -628,19 +763,20 @@ function useHoldDrag(ref,enabled,payload,dragApi){
  return ()=>Date.now()-(st.current.endedAt||0)<600;
 }
 // A bake night on the Planning calendar. A planned (green) bake can be picked up and slid onto an open night.
-function NightChip({n,kd,view,canDrag,onTap,dragApi,suggestion,size}){
+function NightChip({n,kd,view,canDrag,onTap,dragApi,suggestion,size,dropId,over,lifted}){
  const ref=useRef(null);const justDragged=useHoldDrag(ref,canDrag,{type:'night',item:n},dragApi);
- return <button ref={ref} className={'pl-night pl-'+kd.kind+(canDrag?' pl-drag':'')+(suggestion?' pl-suggest':'')} onClick={()=>{if(justDragged())return;onTap(n);}}>{suggestion&&<em>Suggested</em>}<span>{kd.kind==='nobake'?'No bake':kd.kind==='planned'?kd.flavor:suggestion?suggestion.flavor:'Open night'}</span>{view!=='month'&&n.start&&<small>{n.start}</small>}{view!=='month'&&kd.kind==='planned'&&size&&<small>Batch of {size}</small>}</button>;
+ return <button ref={ref} data-drop-id={dropId||undefined} onContextMenu={e=>{if(canDrag)e.preventDefault();}} className={'pl-night pl-'+kd.kind+(canDrag?' pl-drag':'')+(suggestion?' pl-suggest':'')+(dropId?' pl-chip-target':'')+(over?' pl-chip-over':'')+(lifted?' pl-lifted':'')} onClick={()=>{if(justDragged())return;onTap(n);}}>{suggestion&&<em>Suggested</em>}<span>{kd.kind==='nobake'?'No bake':kd.kind==='planned'?kd.flavor:suggestion?suggestion.flavor:'Open night'}</span>{view!=='month'&&n.start&&<small>{n.start}</small>}{kd.kind==='planned'&&size&&<small>{view==='month'?size:'Batch of '+size}</small>}</button>;
 }
 // A market or event. It can be picked up and slid onto any other day; it keeps its time of day.
 function EventChip({e,day,view,canDrag,dragApi}){
  const ref=useRef(null);useHoldDrag(ref,canDrag,{type:'event',item:e,from:day},dragApi);
- return <div ref={ref} className={'pl-event'+(canDrag?' pl-drag':'')} title={e.title}><span>{e.title}</span>{view!=='month'&&e.start&&<small>{e.start}–{e.end}</small>}</div>;
+ return <div ref={ref} onContextMenu={ev=>{if(canDrag)ev.preventDefault();}} className={'pl-event'+(canDrag?' pl-drag':'')} title={e.title}><span>{e.title}</span>{view!=='month'&&e.start&&<small>{e.start}–{e.end}</small>}</div>;
 }
 function PlanningView({workspace,heading='Planning'}){
  const todayKey=nyKey(new Date());
  const [view,setView]=useState('week'),[showHidden,setShowHidden]=useState(false),[anchor,setAnchor]=useState(todayKey),[data,setData]=useState(null),[state,setState]=useState('loading'),[open,setOpen]=useState(null),[saved,setSaved]=useState(''),[drag,setDrag]=useState(null),[busy,setBusy]=useState(false),[undo,setUndo]=useState(null),[skips,setSkips]=useState(readSkips),[offer,setOffer]=useState(null),[preset,setPreset]=useState(''),[sizes,setSizes]=useState(readSizes);
- const dataRef=useRef(null),dragRef=useRef(null);dataRef.current=data;
+ const dataRef=useRef(null),dragRef=useRef(null),scrollRef=useRef({});dataRef.current=data;
+ useEffect(()=>()=>clearInterval(scrollRef.current.t),[]);
  const range=planRange(view,anchor);
  // Day view still reads the whole Sun–Sat week, so suggestions follow the week's flavor order.
  // A later week or month also reads back to the start of this week, so bakes already planned in
@@ -656,19 +792,56 @@ function PlanningView({workspace,heading='Planning'}){
  const hiddenCount=nights.filter(n=>range.days.includes(n.date)&&nightKind(n).kind==='nobake').length;
  const saveSizes=next=>{setSizes(next);try{localStorage.setItem(SIZE_KEY,JSON.stringify(next));}catch(e){}};
  const onDay=k=>({nights:nights.filter(n=>n.date===k&&(showHidden||nightKind(n).kind!=='nobake')),events:events.filter(e=>e.date<=k&&(e.lastDate||e.date)>=k)});
- const onSaved=(id,title)=>{if((title==='Bake'||title==='No bake')&&sizes[id]){const next={...sizes};delete next[id];saveSizes(next);}setData(d=>({...d,nights:d.nights.map(n=>n.id===id?{...n,title}:n)}));const n=nights.find(x=>x.id===id);const when=n?fmtKey(n.date,{weekday:'short',month:'short',day:'numeric'}):'That night';setSaved(title==='No bake'?`${when} is off the plan and hidden. Show hidden nights brings it back.`:`Saved: ${when} is now “${title}”.`);setOpen(null);};
+ const sizeMap={};nights.forEach(n=>{const z=nightSize(n,sizes);if(z)sizeMap[n.id]=z;});
+ const onSaved=(id,title)=>{const cleared=title==='Bake'||title==='No bake';const old=nights.find(x=>x.id===id);if(cleared&&sizes[id]){const next={...sizes};delete next[id];saveSizes(next);}if(cleared&&old&&old.size)saveNightSize(id,0);setData(d=>({...d,nights:d.nights.map(n=>n.id===id?{...n,title,size:cleared?null:n.size}:n)}));const n=old;const when=n?fmtKey(n.date,{weekday:'short',month:'short',day:'numeric'}):'That night';setSaved(title==='No bake'?`${when} is off the plan and hidden. Show hidden nights brings it back.`:`Saved: ${when} is now “${title}”.`);setOpen(null);};
  const dayName=n=>fmtKey(n.date,{weekday:'short',month:'short',day:'numeric'});
+ const keyName=k=>fmtKey(k,{weekday:'short',month:'short',day:'numeric'});
+ const onSize=(id,size,shared)=>{if(shared)setData(d=>({...d,nights:d.nights.map(x=>x.id===id?{...x,size}:x)}));setSizes(readSizes());const n=nights.find(x=>x.id===id);setUndo(null);setSaved(`${n?(nightKind(n).flavor||'That bake')+' on '+dayName(n):'That bake'} is now a batch of ${size}.`+(shared?'':' Saved on this phone or iPad only for now; it shows on every device once the helper update is installed.'));setOpen(null);};
  const saveTitle=async(id,title)=>{try{const r=await fetch('/api/planner',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id,title})}).then(r=>r.json());if(r.success){setData(d=>({...d,nights:d.nights.map(x=>x.id===id?{...x,title}:x)}));return true;}}catch(e){}return false;};
- // Move a planned bake onto an open night: fill the new night first, then clear the old one.
- const moveBake=async(fromId,toId)=>{const list=dataRef.current?.nights||[];const from=list.find(x=>x.id===fromId),to=list.find(x=>x.id===toId);
-  if(!from||!to||nightKind(from).kind!=='planned'||nightKind(to).kind!=='open')return;
-  const flavor=nightKind(from).flavor;setBusy(true);setSaved('');setUndo(null);
-  if(!await saveTitle(to.id,from.title)){setSaved('That move didn’t save. Nothing was changed.');setBusy(false);return;}
-  if(!await saveTitle(from.id,'Bake')){setSaved(`${flavor} is now on both ${dayName(to)} and ${dayName(from)}. Tap ${dayName(from)} and choose Clear flavor.`);setBusy(false);return;}
-  const kept=readSizes();if(kept[from.id]){kept[to.id]=kept[from.id];delete kept[from.id];saveSizes(kept);}
-  setSaved(`Moved ${flavor} from ${dayName(from)} to ${dayName(to)}.`);setUndo({from:to.id,to:from.id});setBusy(false);};
- const dropAt=(x,y,type)=>{if(x===null)return null;const el=document.elementFromPoint(x,y);const attr=type==='event'?'data-drop-day':'data-drop-id';const t=el&&el.closest('['+attr+']');return t?t.getAttribute(attr):null;};
- const dragApi={start:(p,x,y)=>{dragRef.current=p;setDrag({...p,x,y,over:null});},move:(x,y)=>{const p=dragRef.current;const over=p?dropAt(x,y,p.type):null;setDrag(d=>d&&{...d,x,y,over});},end:(x,y)=>{const p=dragRef.current;dragRef.current=null;setDrag(null);if(!p)return;const target=dropAt(x,y,p.type);if(!target)return;if(p.type==='night'&&target!==p.item.id)moveBake(p.item.id,target);if(p.type==='event'&&target!==p.from)moveEvent(p.item,p.from,target);}};
+ // Moving bakes (Kevin, Dec 16: "I want to be able to move things around. And I also want to be able to have
+ // more than one bake in a day."). A bake dropped on another bake swaps the two. Dropped on a day with an
+ // open night, it takes that night and its old night opens up. Dropped on any other day, the bake itself
+ // moves there, keeping its time, even if that day already has a bake (helper version 13).
+ // A night's batch size moves with its bake.
+ const canon=n=>{const k=nightKind(n);return k.kind==='nobake'?'No bake':k.kind==='planned'?'Bake: '+k.flavor:'Bake';};
+ const swapDevice=(a,b)=>{const kept=readSizes(),sa=kept[a],sb=kept[b];if(sb)kept[a]=sb;else delete kept[a];if(sa)kept[b]=sa;else delete kept[b];saveSizes(kept);};
+ const swapNights=async(aId,bId)=>{const list=dataRef.current?.nights||[];const a=list.find(x=>x.id===aId),b=list.find(x=>x.id===bId);if(!a||!b)return {ok:false};
+  let r=null;try{r=await fetch('/api/planner',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({swap:[aId,bId]})}).then(x=>x.json());}catch(e){return {ok:false};}
+  if(r&&r.success){setData(d=>({...d,nights:d.nights.map(x=>x.id===aId?{...x,title:b.title,size:b.size||null}:x.id===bId?{...x,title:a.title,size:a.size||null}:x)}));swapDevice(aId,bId);return {ok:true};}
+  if(!r||!r.notReady)return {ok:false,error:r&&r.error};
+  // The helper before version 13 can only rename nights: change the two names one at a time.
+  if(!await saveTitle(bId,canon(a)))return {ok:false};
+  if(!await saveTitle(aId,canon(b)))return {ok:false,partial:true};
+  swapDevice(aId,bId);return {ok:true};};
+ const dropNight=async(aId,target)=>{const list=dataRef.current?.nights||[];const a=list.find(x=>x.id===aId);if(!a||nightKind(a).kind!=='planned')return;
+  let bId=target.night||null;
+  if(!bId){const open=list.find(x=>x.date===target.day&&x.id!==aId&&nightKind(x).kind==='open');if(open)bId=open.id;else{if(target.day!==a.date)moveNightBy(aId,Math.round((keyDate(target.day)-keyDate(a.date))/864e5));return;}}
+  const b=list.find(x=>x.id===bId);if(!b||bId===aId)return;
+  const flavor=nightKind(a).flavor,other=nightKind(b);
+  setBusy(true);setSaved('');setUndo(null);const r=await swapNights(aId,bId);setBusy(false);
+  if(!r.ok){setSaved(r.partial?`${flavor} is now on both ${dayName(b)} and ${dayName(a)}. Tap ${dayName(a)} to change it back.`:(r.error||'That move didn’t save. Nothing was changed.'));return;}
+  setSaved(other.kind==='planned'?`Swapped: ${flavor} is now on ${dayName(b)}, and ${other.flavor} is on ${dayName(a)}.`:`Moved ${flavor} from ${dayName(a)} to ${dayName(b)}.`);setUndo({swap:[aId,bId]});};
+ const moveNightBy=async(id,days,isUndo)=>{const a=(dataRef.current?.nights||[]).find(x=>x.id===id);if(!a||!days)return;const flavor=nightKind(a).flavor||'The bake',to=addDays(a.date,days);
+  setBusy(true);setSaved('');setUndo(null);let r=null;try{r=await fetch('/api/planner',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({moveNight:id,days})}).then(x=>x.json());}catch(e){}
+  setBusy(false);
+  if(r&&r.success){setData(d=>({...d,nights:d.nights.map(x=>x.id===id?{...x,date:to,lastDate:to}:x)}));load();setSaved(isUndo?'Put back the way it was.':`Moved ${flavor} from ${dayName(a)} to ${keyName(to)}.`);if(!isUndo)setUndo({moveNight:id,days:-days});return;}
+  if(r&&r.notReady){setSaved(`${keyName(to)} has no open bake night. Moving a bake to a day like that needs the small helper update, which isn’t installed yet. For now, drop it on an open night, or on another bake to swap the two. Nothing was changed.`);return;}
+  setSaved((r&&r.error)||'That move didn’t save. Nothing was changed.');};
+ const undoIt=async()=>{const u=undo;if(!u)return;setUndo(null);if(u.event)return moveEvent(u.event,u.from,u.to);if(u.moveNight)return moveNightBy(u.moveNight,u.days,true);
+  if(u.swap){setBusy(true);setSaved('');const r=await swapNights(u.swap[0],u.swap[1]);setBusy(false);setSaved(r.ok?'Put back the way it was.':'That didn’t undo. Check those two nights.');}};
+ const dropAt=(x,y,type)=>{if(x===null)return null;const el=document.elementFromPoint(x,y);if(!el)return null;
+  if(type==='night'){const chip=el.closest('[data-drop-id]');if(chip)return {night:chip.getAttribute('data-drop-id')};}
+  const day=el.closest('[data-drop-day]');return day?{day:day.getAttribute('data-drop-day')}:null;};
+ const overKey=t=>t?(t.night?'n:'+t.night:'d:'+t.day):null;
+ // While something is held near the top or bottom of the screen, the page scrolls, so any day can be reached.
+ const dragApi={start:(p,x,y)=>{dragRef.current=p;const sc=scrollRef.current;sc.x=x;sc.y=y;clearInterval(sc.t);
+   sc.t=setInterval(()=>{const edge=80,h=window.innerHeight;if(sc.y<edge)window.scrollBy(0,-14);else if(sc.y>h-edge)window.scrollBy(0,14);else return;const q=dragRef.current;if(q){const o=overKey(dropAt(sc.x,sc.y,q.type));setDrag(d=>d&&{...d,over:o});}},30);
+   setDrag({...p,x,y,over:null});setSaved('');setUndo(null);},
+  move:(x,y)=>{const sc=scrollRef.current;sc.x=x;sc.y=y;const p=dragRef.current;const over=p?overKey(dropAt(x,y,p.type)):null;setDrag(d=>d&&{...d,x,y,over});},
+  end:(x,y)=>{clearInterval(scrollRef.current.t);const p=dragRef.current;dragRef.current=null;setDrag(null);if(!p)return;const t=dropAt(x,y,p.type);
+   if(!t){if(x!==null)setSaved('Drop it on a day to move it. Nothing was changed.');return;}
+   if(p.type==='night')dropNight(p.item.id,t);
+   if(p.type==='event'&&t.day&&t.day!==p.from)moveEvent(p.item,p.from,t.day);}};
  // Move one market or event (just that one date, if it repeats) by whole days, keeping its time.
  const moveEvent=async(ev,fromDay,toDay,isUndo)=>{const days=Math.round((keyDate(toDay)-keyDate(fromDay))/864e5);if(!days)return;setBusy(true);setSaved('');setUndo(null);
   let ok=false;try{const r=await fetch('/api/planner',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({moveEvent:ev.id,days})}).then(r=>r.json());ok=!!r.success;}catch(e){}
@@ -676,10 +849,10 @@ function PlanningView({workspace,heading='Planning'}){
   load();setSaved(`Moved ${ev.title} from ${fmtKey(fromDay,{weekday:'short',month:'short',day:'numeric'})} to ${fmtKey(toDay,{weekday:'short',month:'short',day:'numeric'})}.`);setUndo({event:ev,from:toDay,to:fromDay});};
  const canDrag=!!data?.live&&!busy&&view!=='day';
  const plan=workspace?.data?.plan?.filter(r=>shown(workspace.data,r.flavor));
- const suggestions=data?.live&&plan?suggestBakes(nights,events,plan,todayKey,skips,sizes):{};
+ const suggestions=data?.live&&plan?suggestBakes(nights,events,plan,todayKey,skips,sizeMap):{};
  const tapNight=n=>{if(suggestions[n.id])setOffer(n);else{setPreset('');setOpen(n);}};
  const skipNight=id=>{const next=[...new Set([...skips,id])].slice(-200);setSkips(next);try{localStorage.setItem(SKIP_KEY,JSON.stringify(next));}catch(e){}setOffer(null);};
- const acceptOffer=async(n,size)=>{const sg=suggestions[n.id];if(!sg)return;setBusy(true);setSaved('');setUndo(null);const ok=await saveTitle(n.id,'Bake: '+sg.flavor);if(ok)saveSizes({...readSizes(),[n.id]:size});setBusy(false);setOffer(null);setSaved(ok?`Saved: ${dayName(n)} is now “Bake: ${sg.flavor}”, a batch of ${size}.`:'That didn’t save. Nothing was changed.');};
+ const acceptOffer=async(n,size)=>{const sg=suggestions[n.id];if(!sg)return;setBusy(true);setSaved('');setUndo(null);const ok=await saveTitle(n.id,'Bake: '+sg.flavor);if(ok){const z=await saveNightSize(n.id,size);if(z.ok&&z.shared)setData(d=>({...d,nights:d.nights.map(x=>x.id===n.id?{...x,size}:x)}));setSizes(readSizes());}setBusy(false);setOffer(null);setSaved(ok?`Saved: ${dayName(n)} is now “Bake: ${sg.flavor}”, a batch of ${size}.`:'That didn’t save. Nothing was changed.');};
  const month=anchor.slice(0,7);
  return <div className="today planning">
  {heading&&<h2 className="t-hello">{heading}</h2>}
@@ -688,18 +861,18 @@ function PlanningView({workspace,heading='Planning'}){
  <div className="pl-nav"><button onClick={()=>step(-1)} aria-label="Earlier">‹</button><button onClick={()=>setAnchor(todayKey)}>Today</button><button onClick={()=>step(1)} aria-label="Later">›</button></div>
  </div>
  <p className="pl-range">{label}</p>
- {busy&&<p className="pl-saved" role="status">Moving the bake…</p>}
- {!busy&&saved&&<p className="pl-saved" role="status">{saved}{undo&&<button className="pl-undo" onClick={()=>undo.event?moveEvent(undo.event,undo.from,undo.to):moveBake(undo.from,undo.to)}>Undo</button>}</p>}
+ {busy&&<p className="pl-saved" role="status">Saving…</p>}
+ {!busy&&saved&&<p className="pl-saved" role="status">{saved}{undo&&<button className="pl-undo" onClick={undoIt}>Undo</button>}</p>}
  {state==='ok'&&!data.live&&<p className="pl-note pl-note-dark">{data.helperTrouble?'Market days and saving couldn’t be reached just now, so this shows Bake Days only.':'This shows Bake Days only. Market days and saving switch on after a one-time setup.'}</p>}
  {state==='notset'&&<section className="t-card"><p className="t-muted">Bake Days isn’t set up for this copy of the app.</p></section>}
  {state==='error'&&<section className="t-card"><p className="t-muted">Your calendars couldn’t be read right now. Try again in a minute.</p></section>}
  {(state==='ok'||(state==='loading'&&data))&&<div className={'pl-grid pl-'+view+(state==='loading'?' pl-loading':'')}>
  {view==='month'&&['Sun','Mon','Tue','Wed','Thu','Fri','Sat'].map(d=><div className="pl-dow" key={d}>{d}</div>)}
- {range.days.map(k=>{const {nights:ns,events:es}=onDay(k);const other=view==='month'&&k.slice(0,7)!==month;const blocked=es.length>0;const openNight=ns.find(n=>nightKind(n).kind==='open');const dropId=drag&&drag.type==='night'&&openNight?openNight.id:null;const dropDay=drag&&drag.type==='event'&&k!==drag.from?k:null;const target=dropId||dropDay;
- return <div key={k} data-drop-id={dropId||undefined} data-drop-day={dropDay||undefined} className={'pl-day'+(k===todayKey?' pl-today':'')+(other?' pl-other':'')+(blocked?' pl-blocked':'')+(target?' pl-target':'')+(target&&drag.over===target?' pl-over':'')}>
+ {range.days.map(k=>{const {nights:ns,events:es}=onDay(k);const other=view==='month'&&k.slice(0,7)!==month;const blocked=es.length>0;const dropDay=drag&&(drag.type==='night'||k!==drag.from)?k:null;
+ return <div key={k} data-drop-day={dropDay||undefined} className={'pl-day'+(k===todayKey?' pl-today':'')+(other?' pl-other':'')+(blocked?' pl-blocked':'')+(dropDay?' pl-target':'')+(dropDay&&drag.over==='d:'+k?' pl-over':'')}>
  <div className="pl-date">{view==='month'?<strong>{Number(k.slice(8))}</strong>:<><strong>{fmtKey(k,{weekday:'short'})}</strong> <span>{fmtKey(k,{month:'short',day:'numeric'})}</span></>}</div>
  {es.map((e,i)=><EventChip key={(e.id||'e'+i)+k} e={e} day={k} view={view} canDrag={canDrag&&!!e.id} dragApi={dragApi}/>)}
- {ns.map((n,i)=>{const kd=nightKind(n);return <NightChip key={n.id||'n'+i} n={n} kd={kd} view={view} canDrag={canDrag&&!!n.id&&kd.kind==='planned'} onTap={tapNight} dragApi={dragApi} suggestion={suggestions[n.id]} size={sizes[n.id]}/>;})}
+ {ns.map((n,i)=>{const kd=nightKind(n);const dropId=drag&&drag.type==='night'&&n.id&&n.id!==drag.item.id&&kd.kind!=='nobake'?n.id:null;return <NightChip key={n.id||'n'+i} n={n} kd={kd} view={view} canDrag={canDrag&&!!n.id&&kd.kind==='planned'} onTap={tapNight} dragApi={dragApi} suggestion={suggestions[n.id]} size={sizeMap[n.id]} dropId={dropId} over={!!dropId&&drag.over==='n:'+n.id} lifted={!!drag&&drag.type==='night'&&drag.item.id===n.id}/>;})}
  {view!=='month'&&!ns.length&&!es.length&&<p className="pl-empty">Nothing planned</p>}
  </div>;})}
  </div>}
@@ -707,11 +880,11 @@ function PlanningView({workspace,heading='Planning'}){
  <p className="pl-key"><span className="pl-k pl-planned">Bake planned</span><span className="pl-k pl-open">Open night</span>{showHidden&&<span className="pl-k pl-nobake">No bake</span>}<span className="pl-k pl-ev">Market or event</span></p>
  {skips.length>0&&<button className="pl-hidden" onClick={()=>{setSkips([]);try{localStorage.removeItem(SKIP_KEY);}catch(e){}}}>Bring back skipped suggestions</button>}
  {state==='ok'&&(hiddenCount>0||showHidden)&&<button className="pl-hidden" onClick={()=>setShowHidden(v=>!v)}>{showHidden?'Hide No bake nights':`Show hidden nights (${hiddenCount})`}</button>}
- {canDrag&&(nights.some(n=>nightKind(n).kind==='planned')||events.length>0)&&<p className="pl-tip">To move a bake, press and hold it, then slide it onto an open night. Markets and events can be slid onto any day and keep their time.</p>}
+ {canDrag&&(nights.some(n=>nightKind(n).kind==='planned')||events.length>0)&&<p className="pl-tip">To move a bake, press and hold it until it lifts, then slide it onto any day. Drop it on another bake to swap the two. Hold it near the top or bottom of the screen to scroll. Markets and events can be slid onto any day and keep their time. Undo puts a move back.</p>}
  {drag&&<div className={'pl-ghost'+(drag.type==='event'?' pl-ghost-ev':'')} style={{left:drag.x,top:drag.y}}>{drag.type==='event'?drag.item.title:nightKind(drag.item).flavor}</div>}
  {nights.some(n=>range.days.includes(n.date)&&suggestions[n.id])&&<p className="pl-tip">Grey boxes are suggested bakes from What needs baking, in your usual flavor order for the week. Tap one to pick a batch size and Accept, Change or Skip. Nothing is saved until you choose.</p>}
  {offer&&suggestions[offer.id]&&<SuggestionSheet night={offer} s={suggestions[offer.id]} busy={busy} onAccept={size=>acceptOffer(offer,size)} onChange={()=>{setPreset(suggestions[offer.id].flavor);setOpen(offer);setOffer(null);}} onSkip={()=>skipNight(offer.id)} onClose={()=>setOffer(null)}/>}
- {open&&<NightEditor night={open} preset={preset} live={!!data?.live} onClose={()=>{setOpen(null);setPreset('');}} onSaved={(id,t)=>{setPreset('');onSaved(id,t);}}/>}
+ {open&&<NightEditor night={open} preset={preset} live={!!data?.live} size={sizeMap[open.id]} onSize={onSize} onClose={()=>{setOpen(null);setPreset('');}} onSaved={(id,t)=>{setPreset('');onSaved(id,t);}}/>}
  </div>;
 }
 // Six areas (Kevin, Dec 15, plan version 2): Today, Bake, Orders, Shops, Kitchen, Projects.
@@ -727,16 +900,19 @@ function OrderList({orders,fromSos}){
  return <><h3 className="order-group">Open ({open.length})</h3>{open.length?open.map(row):<p className="help">No open orders.</p>}
  <h3 className="order-group">Recently closed</h3>{closed.length?closed.map(row):<p className="help">None to show.</p>}</>;
 }
+const PJ_TAB_KEY='jc-projects-tab-v1';
 function Dashboard({workspace,onKitchen,onHelper}){
+ const [projTab,setProjTabState]=useState(()=>{try{return localStorage.getItem(PJ_TAB_KEY)==='dev'?'dev':'projects';}catch(e){return 'projects';}}),[orderOpen,setOrderOpen]=useState(0);
+ const setProjTab=t=>{setProjTabState(t);try{localStorage.setItem(PJ_TAB_KEY,t);}catch(e){}};
  const [area,setArea]=useState('today'),[kitchenView,setKitchenView]=useState('supplies'),[bakeView,setBakeView]=useState('what'),[orderView,setOrderView]=useState('take'),[settings,setSettings]=useState(false);
  const [orders,setOrders]=useState(null),[orderError,setOrderError]=useState(''),[orderNote,setOrderNote]=useState(''),[fromSos,setFromSos]=useState(false);
  const showList=area==='orders'&&orderView==='list';
  useEffect(()=>{if(!showList||orders)return;loadOrders().then(r=>{setOrders(r.orders);setFromSos(!!r.fromSos);const when=r.fromSos?syncedAt(r.synced):'';setOrderNote(r.fromSos?('Open or closed comes from SOS'+(when?', last updated '+when+'.':'.')):'Open or closed couldn’t be read from SOS just now, so these may be out of date.');}).catch(()=>setOrderError('Orders could not be loaded. No example orders are displayed.'));},[showList,orders]);
  // Links from Today still use the old names: 'planning' opens the Bake calendar, 'orders' the order list.
- function go(key){if(key==='planning'){setArea('bake');setBakeView('when');}else if(key==='orders'){setArea('orders');setOrderView('list');}else if(key==='plan'){setArea('bake');setBakeView('what');}else setArea(key);window.scrollTo(0,0);}
+ function go(key){if(key==='planning'){setArea('bake');setBakeView('when');}else if(key==='orders'){setArea('orders');setOrderView('list');}else if(key==='plan'){setArea('bake');setBakeView('what');}else if(key==='supplies'){setArea('kitchen');setKitchenView('supplies');setOrderOpen(n=>n+1);}else if(key==='projects'){setArea('projects');setProjTab('projects');}else setArea(key);window.scrollTo(0,0);}
  return <div className="content today-mode"><div className="form-hdr"><h2>Your bake overview</h2><p>See what is needed, then record what you actually made.</p></div><nav className="nav" aria-label="Shop Book areas">{AREAS.map(([key,label])=><button key={key} className={'nav-btn '+(area===key?'active':'')} aria-current={area===key?'page':undefined} onClick={()=>go(key)}>{label}</button>)}</nav>
  {area==='today'&&<TodayView workspace={workspace} onKitchen={onKitchen} onView={go}/>}
- {area==='bake'&&<><div className="today"><h2 className="t-hello">Bake</h2><ViewSwitch label="Bake view" value={bakeView} onPick={setBakeView} options={[['what','What to bake'],['when','When to bake']]}/></div>
+ {area==='bake'&&<><div className="today"><div className="t-record"><h2 className="t-hello">Bake</h2><button className="t-gold" onClick={onKitchen}>Record a completed bake</button></div><ViewSwitch label="Bake view" value={bakeView} onPick={setBakeView} options={[['what','What to bake'],['when','When to bake']]}/></div>
   {bakeView==='when'?<PlanningView workspace={workspace} heading={null}/>:<section className="bake-what"><PlanView workspace={workspace} onKitchen={onKitchen}/></section>}
   <RecentBakes workspace={workspace}/>
   <div className="area-settings"><button className="t-link" onClick={()=>setSettings(v=>!v)}>{settings?'Hide settings':'Settings: which products show'}</button>{settings&&<ProductVisibility workspace={workspace}/>}</div></>}
@@ -745,9 +921,9 @@ function Dashboard({workspace,onKitchen,onHelper}){
  {area==='shops'&&<ShopsView/>}
  {area==='kitchen'&&<div className="today"><h2 className="t-hello">Kitchen</h2>
   <ViewSwitch label="Kitchen view" value={kitchenView} onPick={setKitchenView} options={[['supplies','Supplies'],['recipes','Recipes']]}/>
-  {kitchenView==='supplies'?<SuppliesView workspace={workspace}/>:<RecipeList/>}
+  {kitchenView==='supplies'?<SuppliesView workspace={workspace} openOrder={orderOpen}/>:<RecipeList/>}
   <section className="t-card"><div className="t-head"><h3>Helper screens</h3></div><p className="t-muted">For anyone helping in the kitchen. Each one has a button to come back here.</p><div className="t-bake"><button className="t-gold" onClick={()=>onHelper('baker')}>Kitchen: log a completed bake</button><button className="t-link" onClick={()=>onHelper('bagger')}>Bag Construction: log empty bags made</button></div></section></div>}
- {area==='projects'&&<ProjectsView/>}
+ {area==='projects'&&<ProjectsArea tab={projTab} setTab={setProjTab}/>}
  <p className="helper-links">Helper screens: <button className="t-link" onClick={()=>onHelper('baker')}>Kitchen</button> · <button className="t-link" onClick={()=>onHelper('bagger')}>Bag Construction</button></p>
  </div>;
 }
@@ -1195,6 +1371,52 @@ body .ab-lbl{font-size:14px}body .chip-lbl{color:var(--tx)}
 .pl-size button.on{background:#e8be35;border-color:#e8be35}
 .pl-plain{background:#fff;color:#262626;border:1px solid rgba(0,0,0,0.2);border-radius:999px;padding:10px 16px;font-weight:700;font-size:15px;cursor:pointer}
 .pl-actions button:disabled{opacity:0.5;cursor:default}
+/* Dec 16 practice copy */
+.t-record{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px 16px}
+.t-record .t-hello{margin:0}
+.t-record .t-last{align-items:flex-start;color:#fff}
+.t-top>.t-card{min-height:320px}
+.t-tap{width:100%;background:none;border:0;border-bottom:1px solid rgba(0,0,0,0.08);font:inherit;color:#262626;text-align:left;cursor:pointer}
+button.t-row.t-tap:last-of-type{border-bottom:0}
+.t-size{display:block;font-style:normal;font-weight:700;color:#bf972b;font-size:13px;margin-top:2px;white-space:nowrap}
+.t-saved{background:#EAF3DE;color:#3B6D11;border-radius:10px;padding:8px 10px;font-size:14px;font-weight:600;margin:0 0 6px}
+.t-counts{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-bottom:6px}
+.t-counts button{display:flex;flex-direction:column;align-items:flex-start;gap:2px;background:#f1efe6;border:0;border-radius:10px;padding:10px;font:inherit;color:#262626;cursor:pointer;text-align:left}
+.t-counts b{font-size:26px;line-height:1;color:#1d4429}
+.t-counts span{font-size:13px;color:#4a4a44}
+.t-sub{font-size:13px;font-weight:700;color:#6b6b65;text-transform:uppercase;letter-spacing:0.4px;margin:10px 0 2px}
+.t-pj{display:flex;flex-direction:column;gap:2px;width:100%;background:none;border:0;border-bottom:1px solid rgba(0,0,0,0.08);padding:9px 0;font:inherit;color:#262626;text-align:left;cursor:pointer}
+.t-pj span{font-size:13px;color:#4a4a44;line-height:1.4}
+.t-red{color:#b3261e!important}
+.t-urgent{background:#b3261e;color:#fff;border-radius:999px;padding:2px 10px;font-size:12px;font-weight:700}
+.sup-urg.on{background:#b3261e;border-color:#b3261e;color:#fff}
+.pc-tip{color:#e8f0ea;font-size:14px;margin:0 0 8px}
+.pc-list{display:grid;grid-template-columns:minmax(0,1fr);gap:8px;margin-bottom:12px}
+@media(min-width:900px){.pc-list{grid-template-columns:repeat(2,minmax(0,1fr));align-items:start}}
+.pc-line{background:#fff;color:#262626;border-radius:10px;padding:8px 12px;border-left:5px solid #d9d6cc}
+.pc-line.pc-need{border-left-color:#e8be35}
+.pc-head{display:flex;flex-direction:column;gap:2px;width:100%;background:none;border:0;padding:2px 0;font:inherit;color:#262626;text-align:left;cursor:pointer;min-height:0!important}
+.pc-name{display:flex;align-items:center;gap:8px;font-size:16px}
+.pc-chev{margin-left:auto;color:#9a9a94;font-size:13px}
+.pc-warn{background:#FAEEDA;color:#854F0B;border-radius:999px;width:20px;height:20px;display:inline-flex;align-items:center;justify-content:center;font-weight:800;font-size:13px}
+.pc-nums{display:flex;flex-wrap:wrap;gap:4px 14px;font-size:13px;color:#4a4a44}
+.pc-nums b{color:#262626}
+.pc-ctrl{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;margin-top:6px}
+.pc-ctrl .recipe-line{margin:0}
+.pc-ctrl .recipe-btn{padding:6px 12px;font-size:14px}
+.pc-size{display:flex;align-items:center;gap:6px;font-size:13px;font-weight:700;color:#4a4a44}
+.pc-size select,.pc-size input{font-size:15px;padding:6px 8px;border-radius:8px;border:1px solid rgba(0,0,0,0.2);background:#fff;font-family:inherit;max-width:150px}
+.pc-more{border-top:1px solid rgba(0,0,0,0.08);margin-top:8px;padding-top:8px;display:grid;gap:8px}
+.pc-planned{display:flex;align-items:center;gap:8px;font-size:14px;font-weight:700}
+.pc-planned input{width:90px;font-size:15px;padding:6px 8px;border-radius:8px;border:1px solid rgba(0,0,0,0.2)}
+.pl-chip-target{outline:2px dashed #e8be35;outline-offset:1px}
+.pl-chip-over{outline:3px solid #e8be35;outline-offset:1px}
+.pl-lifted{opacity:0.45}
+.pj-switch .area-switch{margin:0}
+.dev-group{display:grid;gap:8px}
+.dev-title{color:#fff;font-size:18px}.dev-title small{color:#e6efe8;font-weight:500}
+.dev-stage{font-weight:700;color:#1d4429}
+.dev-btn{margin-top:10px;font-size:14px;padding:6px 14px}
 @media(min-width:700px){.pl-week{grid-template-columns:repeat(7,minmax(0,1fr));gap:6px}.pl-week .pl-day{flex-direction:column;align-items:stretch;min-height:220px}.pl-week .pl-date{min-width:0}.pl-week .pl-night,.pl-week .pl-event{width:100%}.pl-sheet{align-items:center}}
 @media(max-width:699px){.pl-month .pl-night span,.pl-month .pl-event span{font-size:10px}.pl-month .pl-day{min-height:70px;padding:4px}}
 `;

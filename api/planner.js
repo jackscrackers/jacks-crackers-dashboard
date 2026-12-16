@@ -25,6 +25,35 @@ export default async function handler(req, res) {
   if (req.method === "POST") {
     if (!helper) return res.status(200).json({ success: false, notSetUp: true });
     const body = req.body || {};
+    const goodId = (v) => typeof v === "string" && /^[A-Za-z0-9_]+$/.test(v);
+    // Dec 16 (helper version 13): batch size saved with the bake night, swapping two nights, and moving a
+    // bake to any day. Until that helper version is installed, the helper answers "Unknown request" and the
+    // app is told notReady, so it can say so (or keep a batch size on the device) instead of failing quietly.
+    const ask = async (params, failText) => {
+      try {
+        const out = await askHelper(helper, params);
+        if (out && out.error === "Unknown request") return { success: false, notReady: true };
+        return out && out.success ? out : { success: false, error: (out && out.error) || failText };
+      } catch (e) {
+        console.error("Planner helper call failed:", e && e.message);
+        return { success: false, error: "Bake Days couldn't be reached. Nothing was changed." };
+      }
+    };
+    if (body.setSize !== undefined) {
+      const size = Number(body.size);
+      if (!goodId(body.setSize) || ![0, 32, 40, 50].includes(size)) return res.status(400).json({ success: false, error: "That batch size can't be saved." });
+      return res.status(200).json(await ask({ want: "setSize", id: body.setSize, size: String(size) }, "Bake Days didn't take that batch size."));
+    }
+    if (body.swap !== undefined) {
+      const [a, b] = Array.isArray(body.swap) ? body.swap : [];
+      if (!goodId(a) || !goodId(b) || a === b) return res.status(400).json({ success: false, error: "That move can't be saved." });
+      return res.status(200).json(await ask({ want: "swapNights", a, b }, "Bake Days didn't take that move."));
+    }
+    if (body.moveNight !== undefined) {
+      const days = Number(body.days);
+      if (!goodId(body.moveNight) || !Number.isInteger(days) || days === 0 || Math.abs(days) > 62) return res.status(400).json({ success: false, error: "That move can't be saved." });
+      return res.status(200).json(await ask({ want: "moveNight", id: body.moveNight, days: String(days) }, "Bake Days didn't take that move."));
+    }
     if (body.moveEvent !== undefined) {
       const id = body.moveEvent, days = Number(body.days);
       if (typeof id !== "string" || !/^[A-Za-z0-9_]+$/.test(id) || !Number.isInteger(days) || days === 0 || Math.abs(days) > 62) {
@@ -102,6 +131,26 @@ export default async function handler(req, res) {
       return res.status(200).json({ success: true, projects });
     } catch (e) {
       console.error("Projects read failed:", e && e.message);
+      return res.status(200).json({ success: false });
+    }
+  }
+
+  // In Development: new flavors, packaging and other things still being tried out, read only, from the
+  // "In Development" tab of the order sheet (kept apart from the Projects tab). Needs helper version 13.
+  if (req.query && req.query.want === "indev") {
+    if (!helper) return res.status(200).json({ success: false, notSetUp: true });
+    try {
+      const out = await askHelper(helper, { want: "inDev" });
+      if (out && out.error === "Unknown request") return res.status(200).json({ success: false, notReady: true });
+      if (!out || !out.success || !Array.isArray(out.items)) throw new Error((out && out.error) || "No answer");
+      const text = (v, n) => String(v === undefined || v === null ? "" : v).slice(0, n);
+      const items = out.items.slice(0, 200).map((p) => ({
+        name: text(p && p.name, 120), kind: text(p && p.kind, 40), stage: text(p && p.stage, 120), next: text(p && p.next, 600),
+        note: text(p && p.note, 12).replace(/[^0-9]/g, ""), last: text(p && p.last, 20), notes: text(p && p.notes, 300),
+      })).filter((p) => p.name);
+      return res.status(200).json({ success: true, items });
+    } catch (e) {
+      console.error("In Development read failed:", e && e.message);
       return res.status(200).json({ success: false });
     }
   }
