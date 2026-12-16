@@ -257,7 +257,7 @@ function RecentBakes({workspace,standalone=false}){
  {!recent.length&&<p className="panel">{workspace.loading?'Loading recent bakes…':workspace.error?'Recent bakes are unavailable. This does not mean there are none.':'No saved bake records to show yet.'}</p>}
  {recent.map(r=><article className="receipt" key={r.sessionId}>
  <div className="plan-name"><strong>{when(r.timestamp)}</strong><span className={'badge '+(r.status==='POSTED'?'b-ship':'b-pend')}>{r.status==='POSTED'?'Reached SOS':r.status==='ATTENTION'?'Needs attention':r.status==='LEGACY'?'Earlier bake':'Saved · waiting for SOS'}</span></div>
- <ul>{r.flavors.map(f=><li key={f.flavor}><strong>{f.flavor}</strong>{f.totalOz!=null&&<> · {displayNumber(f.totalOz)} oz</>}<div>{[['s45','4.5 oz'],['s15','15 oz'],['s450','45 oz'],['s2','2 oz']].filter(([key])=>f.bags?.[key]>0).map(([key,label])=>`${displayNumber(f.bags[key])} × ${key==='s45'&&SHORTBREAD.includes(f.flavor)?'packs':label}`).join(' · ')}</div></li>)}</ul>
+ <ul>{r.flavors.map(f=><li key={f.flavor}><strong>{f.flavor}</strong>{f.totalOz!=null&&<> · {displayNumber(f.totalOz)} oz</>}<div>{[['s45','4.5 oz'],['s15','15 oz'],['s450','45 oz'],['s2','2 oz']].filter(([key])=>f.bags?.[key]>0).map(([key,label])=>`${displayNumber(f.bags[key])} × ${key==='s45'&&SHORTBREAD.includes(f.flavor)?'packs':key==='s45'?regularBagOz(f.flavor)+' oz':label}`).join(' · ')}</div></li>)}</ul>
  {r.status==='POSTED'?(r.recordIds?.length>0&&<p className="help">SOS record {r.recordIds.join(', ')}</p>):r.status==='LEGACY'?null:r.status==='ATTENTION'?<p className="notice">The bake is saved, but posting needs review. Do not enter it again or adjust stock to compensate. Keep this receipt for review.</p>:<p className="help">Saved. It reaches SOS within a few minutes. Don’t enter it again.</p>}
  <small>Reference: {r.sessionId}</small></article>)}
  </section>;
@@ -946,24 +946,30 @@ const KITCHEN_BATCH_SIZES={...{...batchSizes,...{"Clementine Basil":[{"size":30,
 const shown=(data,name)=>data?.productVisibility?.[name]!==false;
 const TWO_OZ_FLAVORS = ['Buttermilk Bacon','Red Wine','White Wine','Garlic Herb','Cracked Pepper & Sage','Coffee'];
 const TWO_OZ_SIZE={key:'s2',label:'2oz',oz:2,mult:2/4.5};
-const kitchenSizes=flavor=>SHORTBREAD_PACKS[flavor]?[{key:'s45',label:SHORTBREAD_PACKS[flavor].label,oz:SHORTBREAD_PACKS[flavor].packageOz,mult:1}]:TWO_OZ_FLAVORS.includes(flavor)?[...SIZES,TWO_OZ_SIZE]:SIZES;
-function computeKitchenFlavor(fd){
- const result=computeFlavor(fd),oz=fd.split.s2||0;
+// Regular bag size by flavor. Graham bags hold 4.25 oz because the crackers are bigger (Kevin, Dec 16, 2026).
+// Change sizes here only. A flavor matches when its name contains the word, so "Graham Crackers" and "Chocolate Graham" both match.
+// The bake script "Complete Bake and Archive FINAL" (ProductionCore) uses the same rule and must be kept in step.
+const REGULAR_BAG_OZ={graham:4.25};
+const regularBagOz=flavor=>{const k=flavorKey(flavor),hit=Object.keys(REGULAR_BAG_OZ).find(w=>k.includes(w));return hit?REGULAR_BAG_OZ[hit]:4.5;};
+const sizesFor=flavor=>{const r=regularBagOz(flavor);return r===4.5?SIZES:[{...SIZES[0],label:r+'oz',oz:r},...SIZES.slice(1)];};
+const kitchenSizes=flavor=>SHORTBREAD_PACKS[flavor]?[{key:'s45',label:SHORTBREAD_PACKS[flavor].label,oz:SHORTBREAD_PACKS[flavor].packageOz,mult:1}]:TWO_OZ_FLAVORS.includes(flavor)?[...sizesFor(flavor),TWO_OZ_SIZE]:sizesFor(flavor);
+function computeKitchenFlavor(fd,flavor){
+ const result=computeFlavor(fd,flavor),oz=fd.split.s2||0;
  result.bags.s2=floorBags(oz,2);result.rems.s2=remOz(oz,2);
  result.totalBags+=result.bags.s2;result.totalRetail+=result.bags.s2*2/4.5;
  result.allocOz+=oz;result.unalloc=Number((fd.totalOz-result.allocOz).toFixed(2));
  return result;
 }
 function computeKitchenProduct(flavor,data){
- if(!SHORTBREAD_PACKS[flavor])return computeKitchenFlavor(data);
+ if(!SHORTBREAD_PACKS[flavor])return computeKitchenFlavor(data,flavor);
  const count=data.packages||0;return {bags:{s45:count,s15:0,s450:0,s2:0},rems:{s45:0,s15:0,s450:0,s2:0},totalBags:count,totalRetail:0,allocOz:data.totalOz,unalloc:0};
 }
 const ROLES = [{id:"admin",icon:"🧑‍💼",name:"Kevin",desc:"Full dashboard"},{id:"baker",icon:"🥐",name:"Kitchen",desc:"Log completed bakes"},{id:"bagger",icon:"📦",name:"Bag Construction",desc:"Log bags made"}];
 const floorBags=(oz,sizeOz)=>oz<=0?0:Math.floor(oz/sizeOz);
 const remOz=(oz,sizeOz)=>oz<=0?0:parseFloat((oz-floorBags(oz,sizeOz)*sizeOz).toFixed(2));
 
-function computeFlavor(fd){
-  const bags={},rems={};let totalBags=0,totalRetail=0;
+function computeFlavor(fd,flavor){
+  const bags={},rems={};let totalBags=0,totalRetail=0;const SIZES=sizesFor(flavor);
   SIZES.forEach(sz=>{bags[sz.key]=floorBags(fd.split[sz.key],sz.oz);rems[sz.key]=remOz(fd.split[sz.key],sz.oz);totalBags+=bags[sz.key];totalRetail+=bags[sz.key]*sz.mult;});
   const allocOz=parseFloat(SIZES.reduce((s,sz)=>s+(fd.split[sz.key]||0),0).toFixed(2));
   const unalloc=parseFloat((fd.totalOz-allocOz).toFixed(2));
@@ -1600,7 +1606,7 @@ function BakerForm({workspace}){
               </div>
               {data.totalOz>0&&(
                 <>
-                  <p style={{fontSize:11,color:"var(--hi)",marginBottom:10}}>{SHORTBREAD_PACKS[active]?"Enter the number of finished packs. Ingredients use the existing recipe batch confirmed on Review.":"Allocate ounces to bulk bags; 4.5oz fills automatically. Changing total ounces resets allocations."}</p>
+                  <p style={{fontSize:11,color:"var(--hi)",marginBottom:10}}>{SHORTBREAD_PACKS[active]?"Enter the number of finished packs. Ingredients use the existing recipe batch confirmed on Review.":`Allocate ounces to bulk bags; ${regularBagOz(active)}oz fills automatically. Changing total ounces resets allocations.`}</p>
                   {TWO_OZ_FLAVORS.includes(active)&&<p className="help">For 2 oz bags, each + adds one bag. The control shows the bag count and the ounces used. These use standard packaging for now.</p>}
                   {kitchenSizes(active).map(sz=>{
                     const soz=data.split[sz.key]||0;
@@ -1649,7 +1655,7 @@ function BakerForm({workspace}){
             <div className="sum-row"><span className="lbl">Total ounces</span><span className="val">{summary.totOz} oz</span></div>
             <hr className="sum-div"/>
             {[...SIZES,TWO_OZ_SIZE].map(sz=>summary.totBags[sz.key]>0&&(
-              <div className="sum-row" key={sz.key}><span className="lbl">{sz.label} bags</span><span className="val" style={{color:"var(--gn-m)"}}>{summary.totBags[sz.key]}</span></div>
+              <div className="sum-row" key={sz.key}><span className="lbl">{sz.key==='s45'&&selFlavors.some(f=>!SHORTBREAD_PACKS[f]&&regularBagOz(f)!==4.5)?'Regular':sz.label} bags</span><span className="val" style={{color:"var(--gn-m)"}}>{summary.totBags[sz.key]}</span></div>
             ))}
             {summary.shortbreadPacks.map(p=><div className="sum-row" key={p.flavor}><span className="lbl">{p.flavor}</span><span className="val">{p.count} packs</span></div>)}
             <hr className="sum-div"/>
@@ -1694,7 +1700,7 @@ function BakerForm({workspace}){
         </>
       )}
       </fieldset>
-      </section><aside className="kitchen-aside"><div className="panel"><h3>This unfinished bake</h3>{selFlavors.length===0?<p>No flavors selected yet.</p>:selFlavors.map(f=>{const data=fd[f]||emptyFD(),c=computeKitchenFlavor(data);return <div className="running-row" key={f}><strong>{f}</strong><p>{data.totalOz} oz total</p><p>{kitchenSizes(f).map(sz=>`${c.bags[sz.key]} × ${sz.label}`).join(' · ')}</p></div>;})}<p className="help">Calculated from your ounces and bulk allocation. These figures are not submitted yet.</p></div><RecentBakes workspace={workspace}/></aside></div>
+      </section><aside className="kitchen-aside"><div className="panel"><h3>This unfinished bake</h3>{selFlavors.length===0?<p>No flavors selected yet.</p>:selFlavors.map(f=>{const data=fd[f]||emptyFD(),c=computeKitchenFlavor(data,f);return <div className="running-row" key={f}><strong>{f}</strong><p>{data.totalOz} oz total</p><p>{kitchenSizes(f).map(sz=>`${c.bags[sz.key]} × ${sz.label}`).join(' · ')}</p></div>;})}<p className="help">Calculated from your ounces and bulk allocation. These figures are not submitted yet.</p></div><RecentBakes workspace={workspace}/></aside></div>
     </div>
   );
 }
