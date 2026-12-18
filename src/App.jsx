@@ -157,6 +157,110 @@ function SuppliesView({workspace,openOrder}){
  {unmatched.length>0&&<details className="t-card sup-hidden" open={!!openMap.unmatched} onToggle={e=>{const now=e.currentTarget.open;if(now!==!!openMap.unmatched)setOpen('unmatched',now);}}><summary>In your recipes but not found in SOS by that name ({unmatched.length})</summary><p className="t-muted">These ReciPal ingredients don’t match an SOS item name exactly, so they may need matching once.</p><button className="t-link" onClick={()=>{const text=unmatched.join('\n');(navigator.clipboard?navigator.clipboard.writeText(text):Promise.reject()).then(()=>setMsg('Copied the list of unmatched ingredients.')).catch(()=>setMsg('Copying didn’t work on this device.'));}}>Copy this list</button>{msg&&<p className="t-muted" role="status">{msg}</p>}{unmatched.map(n=><div className="sup-row" key={n}><div className="sup-name"><strong>{n}</strong></div></div>)}</details>}
  </>;
 }
+// Supply counts (Kevin, Dec 17: counts that get current and stay current). Kitchen > Count.
+// Kevin types what's on the shelf for whatever he counts; Shop Book then keeps each count going on its own:
+// every recorded bake takes out what it used (the same amounts the bake script sends to SOS), and BakeMark
+// invoices add what came in once he taps "Add to counts". He can count again any time; the newest count wins.
+// Which items show comes from SOS (same list as Supplies), and new BakeMark products are matched once
+// in the app, so new or changed items need no code change. Nothing here writes to SOS.
+const COUNT_LOCAL='jc-supply-counts-v1';
+const readLocalBook=()=>{try{const b=JSON.parse(localStorage.getItem(COUNT_LOCAL)||'{}');return {counts:b.counts||[],skipped:b.skipped||[],matches:b.matches||[],bakes:[]};}catch(e){return {counts:[],skipped:[],matches:[],bakes:[]};}};
+const writeLocalBook=b=>{try{localStorage.setItem(COUNT_LOCAL,JSON.stringify({counts:b.counts,skipped:b.skipped,matches:b.matches}));}catch(e){}};
+const nyStamp=()=>{const p=Object.fromEntries(new Intl.DateTimeFormat('en-US',{timeZone:'America/New_York',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).formatToParts(new Date()).map(x=>[x.type,x.value]));return `${p.year}-${p.month}-${p.day} ${p.hour}:${p.minute}`;};
+// Saved times are Keene clock time ("2026-12-18 19:05"); bake times from the bake script are UTC.
+function nyTime(s){const m=String(s||'').match(/^(\d{4})-(\d{2})-(\d{2})(?:[ T](\d{2}):(\d{2}))?/);if(!m)return 0;
+ const guess=Date.UTC(+m[1],+m[2]-1,+m[3],+(m[4]||12),+(m[5]||0));
+ const p=Object.fromEntries(new Intl.DateTimeFormat('en-US',{timeZone:'America/New_York',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).formatToParts(new Date(guess)).map(x=>[x.type,x.value]));
+ const shown=Date.UTC(+p.year,+p.month-1,+p.day,+p.hour,+p.minute);return guess-(shown-guess);}
+const bakeTime=s=>{const t=Date.parse(String(s||'').replace(/Z?$/,'Z'));return isFinite(t)?t:0;};
+const receivedTime=c=>{const m=String(c.note||'').match(/Invoice date (\d{4}-\d{2}-\d{2})/);return m?nyTime(m[1]+' 12:00'):nyTime(c.saved);};
+const shortDay=s=>{const t=nyTime(s);return t?new Date(t).toLocaleDateString('en-US',{month:'short',day:'numeric',timeZone:'America/New_York'}):'';};
+const roundN=n=>Math.round(n*100)/100;
+// One item's running count: its newest count, plus deliveries after it, minus what bakes used after it.
+function runningCount(id,book){
+ const mine=book.counts.filter(c=>c.id===id);
+ const last=mine.filter(c=>c.kind==='Count').sort((a,b)=>nyTime(b.saved)-nyTime(a.saved))[0];
+ const uses=book.bakes.map(b=>({t:bakeTime(b.date),q:b.inputs.filter(x=>x.id===id).reduce((s,x)=>s+x.qty,0)})).filter(u=>u.q>0);
+ const recent=uses.sort((a,b)=>b.t-a.t).slice(0,10),perBake=recent.length?recent.reduce((s,u)=>s+u.q,0)/recent.length:0;
+ if(!last)return {counted:false,perBake,used:uses.length>0};
+ const from=nyTime(last.saved);
+ const added=mine.filter(c=>c.kind==='Received'&&receivedTime(c)>from).reduce((s,c)=>s+c.amount,0);
+ const taken=uses.filter(u=>u.t>from).reduce((s,u)=>s+u.q,0);
+ const now=roundN(last.amount+added-taken);
+ return {counted:true,now,lastCount:last,added:roundN(added),taken:roundN(taken),perBake,used:uses.length>0,bakesLeft:perBake>0?Math.floor(Math.max(0,now)/perBake):null};
+}
+function InvoiceCard({inv,items,book,save,saveMatch,busy}){
+ const [pick,setPick]=useState({});
+ const matchOf=it=>book.matches.find(m=>m.supplier===inv.supplier&&m.product===it.product);
+ const lines=inv.items.map(it=>({it,m:matchOf(it)}));
+ const open=lines.filter(l=>!l.m);
+ const ings=items.filter(x=>!isPackaging(x));
+ const add=()=>save('Received',lines.filter(l=>l.m&&l.m.id!=='skip').map(l=>({id:l.m.id,amount:roundN(l.it.qty*l.m.per)})),inv.ref,'Invoice date '+inv.date);
+ return <article className="t-card cnt-inv"><div className="t-head"><h3>{inv.supplier} invoice {inv.invoice}</h3><span className="t-muted">{shortDay(inv.date)}</span></div>
+  {lines.map(({it,m},i)=><div className="sup-row" key={i}><div className="sup-name"><strong>{it.qty} × {it.description} {it.size}</strong>
+   {m?(m.id==='skip'?<small>Not stock, left out</small>:<small>Adds {displayNumber(roundN(it.qty*m.per))} to {m.name}</small>):<small className="t-red">Not matched yet</small>}</div>
+   {!m&&<div className="cnt-match">
+    <select aria-label={'Which item is '+it.description} value={pick[it.product]?.id||''} onChange={e=>setPick(p=>({...p,[it.product]:{...(p[it.product]||{}),id:e.target.value}}))}><option value="">Pick the item…</option><option value="skip">Not stock (leave it out)</option>{ings.map(x=><option key={x.id} value={x.id}>{x.name}</option>)}</select>
+    {pick[it.product]?.id&&pick[it.product].id!=='skip'&&<input type="number" inputMode="decimal" min="0" placeholder={'How much is one '+it.size+'?'} aria-label={'How much one '+it.size+' is'} value={pick[it.product]?.per||''} onChange={e=>setPick(p=>({...p,[it.product]:{...p[it.product],per:e.target.value}}))}/>}
+    <button className="sup-low" disabled={busy||!pick[it.product]?.id||(pick[it.product].id!=='skip'&&!(Number(pick[it.product]?.per)>0))} onClick={()=>saveMatch(inv.supplier,it,pick[it.product])}>Save match</button></div>}
+  </div>)}
+  <div className="cnt-acts"><button className="sup-low on" disabled={busy||open.length>0} onClick={add}>Add to counts</button><button className="t-link" disabled={busy} onClick={()=>save('Skip',[],inv.ref,'Already in my count')}>Already in my count</button></div>
+  {open.length>0&&<p className="t-muted">Match each line once. After that, this product is matched for good.</p>}
+ </article>;
+}
+function CountView(){
+ const [items,setItems]=useState(null),[book,setBook]=useState(null),[shared,setShared]=useState(true),[err,setErr]=useState(''),[inv,setInv]=useState(null),[typed,setTyped]=useState({}),[msg,setMsg]=useState(''),[busy,setBusy]=useState(false),[openMap,setOpenMap]=useState({used:true});
+ const setOpen=(id,v)=>setOpenMap(m=>({...m,[id]:v}));
+ const loadBook=()=>fetch('/api/supplybook').then(r=>r.json()).then(r=>{if(r.success){setShared(true);setBook({counts:r.counts||[],skipped:r.skipped||[],matches:r.matches||[],bakes:r.bakes||[]});}else if(r.notReady&&r.practice){setShared(false);setBook(readLocalBook());}else setErr(r.notReady?'Counting isn’t set up yet.':(r.error||'Counts couldn’t be read right now.'));}).catch(()=>setErr('Counts couldn’t be read right now. Try again in a minute.'));
+ useEffect(()=>{
+  fetch('/api/supplies').then(r=>r.json()).then(r=>{if(!r.success){setErr('Your supplies couldn’t be read right now.');return;}setItems(r.items.filter(isSupply).map(x=>({...x,id:String(x.id),name:supName(x.name)})).sort((a,b)=>a.name.toLowerCase().localeCompare(b.name.toLowerCase())));}).catch(()=>setErr('Your supplies couldn’t be read right now.'));
+  loadBook();
+  fetch('/api/invoices').then(r=>r.json()).then(r=>setInv(r.success?r.invoices:{notReady:!!r.notReady,error:r.error})).catch(()=>setInv({error:'fail'}));
+ },[]);
+ async function save(kind,lines,ref,note){
+  setBusy(true);setMsg('');
+  if(!shared){const b=readLocalBook(),now=nyStamp();
+   if(kind==='Skip')b.skipped.push(ref);else lines.forEach(l=>b.counts.push({saved:now,id:l.id,name:(items.find(x=>x.id===l.id)||{}).name||'',kind,amount:l.amount,note,ref}));
+   writeLocalBook(b);setBook(b);setBusy(false);if(kind==='Count')setTyped({});setMsg(kind==='Count'?'Count saved on this device.':kind==='Skip'?'Invoice set aside.':'Delivery added on this device.');return;}
+  try{const r=await (await fetch('/api/supplybook',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({kind,lines,ref,note})})).json();
+   if(!r.success){setMsg(r.error||'That wasn’t saved. Try again.');}else{if(kind==='Count')setTyped({});setMsg(kind==='Count'?'Count saved.':kind==='Skip'?'Invoice set aside.':r.already?'That invoice was already added.':'Delivery added to your counts.');await loadBook();}
+  }catch(e){setMsg('That wasn’t saved. Try again.');}
+  setBusy(false);
+ }
+ async function saveMatch(supplier,it,p){
+  const row={supplier,product:it.product,description:it.description+' '+it.size,id:p.id,name:p.id==='skip'?'':(items.find(x=>x.id===p.id)||{}).name||'',per:p.id==='skip'?'':Number(p.per)};
+  if(!shared){const b=readLocalBook();b.matches=b.matches.filter(m=>!(m.supplier===supplier&&m.product===it.product)).concat([row]);writeLocalBook(b);setBook(b);return;}
+  setBusy(true);setMsg('');
+  try{const r=await (await fetch('/api/supplybook',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'match',supplier,product:it.product,description:row.description,item:p.id,per:row.per})})).json();
+   if(!r.success)setMsg(r.error||'That match wasn’t saved.');else await loadBook();}catch(e){setMsg('That match wasn’t saved.');}
+  setBusy(false);
+ }
+ if(err)return <section className="t-card"><p className="t-muted">{err}</p></section>;
+ if(!items||!book)return <section className="t-card"><p className="t-muted">Loading your counts…</p></section>;
+ const info=Object.fromEntries(items.map(x=>[x.id,runningCount(x.id,book)]));
+ const firstCount=book.counts.filter(c=>c.kind==='Count').map(c=>nyTime(c.saved)).sort((a,b)=>a-b)[0]||0;
+ const handled=new Set([...book.counts.filter(c=>c.kind==='Received').map(c=>c.ref),...book.skipped]);
+ const cutoff=Math.max(firstCount-86400000,Date.now()-45*86400000);
+ const newInv=Array.isArray(inv)?inv.filter(i=>i.ref&&!handled.has(i.ref)&&nyTime(i.date+' 12:00')>=cutoff):[];
+ const usedList=items.filter(x=>info[x.id].used),other=items.filter(x=>!info[x.id].used&&!isPackaging(x)),pack=items.filter(x=>!info[x.id].used&&isPackaging(x));
+ const typedLines=Object.entries(typed).filter(([,v])=>v!==''&&isFinite(Number(v))&&Number(v)>=0).map(([id,v])=>({id,amount:Number(v)}));
+ const row=x=>{const c=info[x.id];return <div className="sup-row cnt-row" key={x.id}><div className="sup-name"><strong>{x.name}</strong>
+  <small>{c.counted?<>Shop Book count: <b>{displayNumber(c.now)}</b>{c.bakesLeft!==null&&<> · about {c.bakesLeft} bake{c.bakesLeft===1?'':'s'} left</>}</>:'Not counted yet'}</small>
+  {c.counted&&<small>Counted {displayNumber(c.lastCount.amount)} on {shortDay(c.lastCount.saved)}{c.taken?' · bakes since used '+displayNumber(c.taken):''}{c.added?' · deliveries added '+displayNumber(c.added):''}</small>}
+  {!c.counted&&c.perBake>0&&<small>A bake uses about {displayNumber(roundN(c.perBake))}</small>}</div>
+  <input className="cnt-box" type="number" inputMode="decimal" min="0" step="any" placeholder="On shelf" aria-label={'On shelf: '+x.name} value={typed[x.id]??''} onChange={e=>setTyped(t=>({...t,[x.id]:e.target.value}))}/></div>;};
+ return <>
+  {!shared&&<p className="to-test">Practice copy: counts are kept on this phone or iPad until the helper update is installed. Bakes aren’t subtracted yet here.</p>}
+  <p className="sup-recipal">Type what’s on the shelf for anything you count, in the same unit SOS uses for it, and leave the rest blank. After that, recorded bakes take out what they use and invoices add what comes in. Count again any time; the newest count wins.</p>
+  {inv&&!Array.isArray(inv)&&<p className="sup-recipal">{inv.notReady?'BakeMark invoices show up here once the helper update is installed.':'Your BakeMark invoices couldn’t be read just now.'}</p>}
+  {newInv.map(i=><InvoiceCard key={i.ref} inv={i} items={items} book={book} save={save} saveMatch={saveMatch} busy={busy}/>)}
+  {msg&&<p className="t-muted" role="status">{msg}</p>}
+  <SupFold id="used" title="Used in your bakes" count={usedList.length} open={openMap.used} setOpen={setOpen}>{!usedList.length&&<p className="t-muted">No recorded bakes found yet.</p>}{usedList.map(row)}</SupFold>
+  <SupFold id="other" title="Other ingredients" count={other.length} open={openMap.other} setOpen={setOpen}>{other.map(row)}</SupFold>
+  <SupFold id="pack" title="Packaging and labels" count={pack.length} open={openMap.pack} setOpen={setOpen}>{pack.map(row)}</SupFold>
+  <div className="cnt-save"><button className="sup-low on" disabled={busy||!typedLines.length} onClick={()=>save('Count',typedLines,'','')}>{typedLines.length?`Save count (${typedLines.length})`:'Save count'}</button></div>
+ </>;
+}
 function RecipeList(){
  const names=Object.keys(KITCHEN_BATCH_SIZES),main=FLAVORS.filter(f=>names.includes(f)),order=[...main,...names.filter(n=>!main.includes(n))];
  return <section className="t-card"><div className="t-head"><h3>Recipes</h3></div><p className="t-muted">Each button opens that recipe in ReciPal, in a new tab. You need to be signed in to ReciPal on this phone or iPad.</p>
@@ -926,8 +1030,8 @@ function Dashboard({workspace,onKitchen,onHelper}){
   {orderView==='take'?<TakeOrderView/>:<section className="panel">{orderError&&<p role="alert">{orderError}</p>}{orders&&orderNote&&<p className="t-muted">{orderNote}</p>}{!orders&&!orderError&&<p>Loading orders…</p>}{orders?.length===0&&<p>No orders supplied by this view.</p>}{orders&&orders.length>0&&<OrderList orders={orders} fromSos={fromSos}/>}</section>}</>}
  {area==='shops'&&<ShopsView/>}
  {area==='kitchen'&&<div className="today"><h2 className="t-hello">Kitchen</h2>
-  <ViewSwitch label="Kitchen view" value={kitchenView} onPick={setKitchenView} options={[['supplies','Supplies'],['recipes','Recipes']]}/>
-  {kitchenView==='supplies'?<SuppliesView workspace={workspace} openOrder={orderOpen}/>:<RecipeList/>}
+  <ViewSwitch label="Kitchen view" value={kitchenView} onPick={setKitchenView} options={[['supplies','Supplies'],['count','Count'],['recipes','Recipes']]}/>
+  {kitchenView==='supplies'?<SuppliesView workspace={workspace} openOrder={orderOpen}/>:kitchenView==='count'?<CountView/>:<RecipeList/>}
   <section className="t-card"><div className="t-head"><h3>Helper screens</h3></div><p className="t-muted">For anyone helping in the kitchen. Each one has a button to come back here.</p><div className="t-bake"><button className="t-gold" onClick={()=>onHelper('baker')}>Kitchen: log a completed bake</button><button className="t-link" onClick={()=>onHelper('bagger')}>Bag Construction: log empty bags made</button></div></section></div>}
  {area==='projects'&&<ProjectsArea tab={projTab} setTab={setProjTab}/>}
  <p className="helper-links">Helper screens: <button className="t-link" onClick={()=>onHelper('baker')}>Kitchen</button> · <button className="t-link" onClick={()=>onHelper('bagger')}>Bag Construction</button></p>
@@ -1401,6 +1505,15 @@ button.t-row.t-tap:last-of-type{border-bottom:0}
 .t-pj span{font-size:13px;color:#4a4a44;line-height:1.4}
 .t-red{color:#b3261e!important}
 .t-urgent{background:#b3261e;color:#fff;border-radius:999px;padding:2px 10px;font-size:12px;font-weight:700}
+.cnt-row{align-items:flex-start}
+.cnt-box{width:110px;flex-shrink:0;border:1px solid rgba(0,0,0,0.25);border-radius:10px;padding:10px;font-size:16px;font-family:inherit}
+.cnt-save{position:sticky;bottom:10px;display:flex;justify-content:flex-end;padding:8px 0;z-index:5}
+.cnt-save .sup-low{font-size:16px;padding:12px 22px;box-shadow:0 2px 8px rgba(0,0,0,0.18)}
+.cnt-inv h3{margin:0}
+.cnt-match{display:flex;flex-direction:column;gap:6px;min-width:180px;max-width:260px}
+.cnt-match select,.cnt-match input{font:inherit;font-size:15px;padding:8px;border:1px solid rgba(0,0,0,0.25);border-radius:8px}
+.cnt-acts{display:flex;gap:14px;align-items:center;padding-top:10px}
+.sup-low:disabled{opacity:.45;cursor:default}
 .sup-urg.on{background:#b3261e;border-color:#b3261e;color:#fff}
 .pc-tip{color:#e8f0ea;font-size:14px;margin:0 0 8px}
 .pc-list{display:grid;grid-template-columns:minmax(0,1fr);gap:8px;margin-bottom:12px}
