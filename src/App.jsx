@@ -176,6 +176,28 @@ const bakeTime=s=>{const t=Date.parse(String(s||'').replace(/Z?$/,'Z'));return i
 const receivedTime=c=>{const m=String(c.note||'').match(/Invoice date (\d{4}-\d{2}-\d{2})/);return m?nyTime(m[1]+' 12:00'):nyTime(c.saved);};
 const shortDay=s=>{const t=nyTime(s);return t?new Date(t).toLocaleDateString('en-US',{month:'short',day:'numeric',timeZone:'America/New_York'}):'';};
 const roundN=n=>Math.round(n*100)/100;
+// Units (Kevin, Dec 17: "it counts different things in different formats depending on the item"). SOS keeps no
+// unit on the item itself; each recorded bake tells SOS which unit it used for each ingredient. Those unit
+// numbers are SOS's own list (Tools and settings > Lists > Units of measure, read Dec 17). An item whose bakes
+// name one unit counts in that unit; anything else shows as not known, never guessed.
+const SOS_UNITS={1:['Fluid Ounce','fl oz'],2:['Ounce','oz'],3:['Pound','lb'],4:['Teaspoon','tsp'],5:['Tablespoon','tbsp'],6:['Unit','each'],7:['50 Pound Bag','50 lb bags'],8:['Finished Cracker Bag','bags'],9:['25lb bag','25 lb bags'],10:['Case','cases'],11:['Yield of Recipe','yields'],12:['Batch','batches'],13:['45 oz Bulk bag','45 oz bags'],14:['2 oz Bag','2 oz bags'],15:['.75 Snack Size','snack bags'],16:['Box of Wine','boxes'],17:['Gallon','gal'],18:['Oil Cube','cubes'],19:['Can, 28oz','28 oz cans'],20:['Can, 12oz','12 oz cans'],21:['Grams','g']};
+function unitOf(id,book){
+ const seen=new Set();let none=false;
+ book.bakes.forEach(b=>b.inputs.forEach(x=>{if(x.id!==id)return;if(x.uom)seen.add(String(x.uom));else none=true;}));
+ if(!seen.size&&!none)return {known:false,why:'not used in a recorded bake'};
+ if(none||seen.size>1)return {known:false,why:seen.size>1?'bakes use more than one unit':'bakes don’t name a unit'};
+ const u=[...seen][0],n=SOS_UNITS[u];
+ return n?{known:true,id:u,name:n[0],short:n[1]}:{known:false,why:'SOS unit '+u+' isn’t in Shop Book’s list'};
+}
+// How much one invoice pack is in an item's unit, from sizes like "50#" or "5#". Only pounds, ounces and
+// grams are converted; anything else is left for Kevin to type.
+function packIn(size,unit){
+ const m=String(size||'').trim().match(/^(\d+(?:\.\d+)?)\s*(#|LBS?|OZ)$/i);
+ if(!m||!unit||!unit.known)return null;
+ const lb=/oz/i.test(m[2])?Number(m[1])/16:Number(m[1]);
+ if(unit.id==='3')return roundN(lb);if(unit.id==='2')return roundN(lb*16);if(unit.id==='21')return roundN(lb*453.592);
+ return null;
+}
 // One item's running count: its newest count, plus deliveries after it, minus what bakes used after it.
 function runningCount(id,book){
  const mine=book.counts.filter(c=>c.id===id);
@@ -191,6 +213,7 @@ function runningCount(id,book){
 }
 function InvoiceCard({inv,items,book,save,saveMatch,busy}){
  const [pick,setPick]=useState({});
+ const choose=(it,id)=>setPick(p=>{const u=id&&id!=='skip'?unitOf(id,book):null,per=u?packIn(it.size,u):null;return {...p,[it.product]:{...(p[it.product]||{}),id,per:per!==null?String(per):''}};});
  const matchOf=it=>book.matches.find(m=>m.supplier===inv.supplier&&m.product===it.product);
  const lines=inv.items.map(it=>({it,m:matchOf(it)}));
  const open=lines.filter(l=>!l.m);
@@ -198,10 +221,10 @@ function InvoiceCard({inv,items,book,save,saveMatch,busy}){
  const add=()=>save('Received',lines.filter(l=>l.m&&l.m.id!=='skip').map(l=>({id:l.m.id,amount:roundN(l.it.qty*l.m.per)})),inv.ref,'Invoice date '+inv.date);
  return <article className="t-card cnt-inv"><div className="t-head"><h3>{inv.supplier} invoice {inv.invoice}</h3><span className="t-muted">{shortDay(inv.date)}</span></div>
   {lines.map(({it,m},i)=><div className="sup-row" key={i}><div className="sup-name"><strong>{it.qty} × {it.description} {it.size}</strong>
-   {m?(m.id==='skip'?<small>Not stock, left out</small>:<small>Adds {displayNumber(roundN(it.qty*m.per))} to {m.name}</small>):<small className="t-red">Not matched yet</small>}</div>
+   {m?(m.id==='skip'?<small>Not stock, left out</small>:<small>Adds {displayNumber(roundN(it.qty*m.per))}{(u=>u.known&&u.short!=='each'?' '+u.short:'')(unitOf(m.id,book))} to {m.name}</small>):<small className="t-red">Not matched yet</small>}</div>
    {!m&&<div className="cnt-match">
-    <select aria-label={'Which item is '+it.description} value={pick[it.product]?.id||''} onChange={e=>setPick(p=>({...p,[it.product]:{...(p[it.product]||{}),id:e.target.value}}))}><option value="">Pick the item…</option><option value="skip">Not stock (leave it out)</option>{ings.map(x=><option key={x.id} value={x.id}>{x.name}</option>)}</select>
-    {pick[it.product]?.id&&pick[it.product].id!=='skip'&&<input type="number" inputMode="decimal" min="0" placeholder={'How much is one '+it.size+'?'} aria-label={'How much one '+it.size+' is'} value={pick[it.product]?.per||''} onChange={e=>setPick(p=>({...p,[it.product]:{...p[it.product],per:e.target.value}}))}/>}
+    <select aria-label={'Which item is '+it.description} value={pick[it.product]?.id||''} onChange={e=>choose(it,e.target.value)}><option value="">Pick the item…</option><option value="skip">Not stock (leave it out)</option>{ings.map(x=><option key={x.id} value={x.id}>{x.name}</option>)}</select>
+    {pick[it.product]?.id&&pick[it.product].id!=='skip'&&(()=>{const u=unitOf(pick[it.product].id,book);return <><input type="number" inputMode="decimal" min="0" placeholder={'One '+it.size+' in '+(u.known?u.short:'its SOS unit')} aria-label={'How much one '+it.size+' is'} value={pick[it.product]?.per||''} onChange={e=>setPick(p=>({...p,[it.product]:{...p[it.product],per:e.target.value}}))}/><small>{u.known?'One '+it.size+' in '+u.name.toLowerCase()+(u.short==='each'?'':' ('+u.short+')'):'SOS unit not known for this item: '+u.why+'. Type how much one '+it.size+' is in the unit SOS counts it in.'}</small></>;})()}
     <button className="sup-low" disabled={busy||!pick[it.product]?.id||(pick[it.product].id!=='skip'&&!(Number(pick[it.product]?.per)>0))} onClick={()=>saveMatch(inv.supplier,it,pick[it.product])}>Save match</button></div>}
   </div>)}
   <div className="cnt-acts"><button className="sup-low on" disabled={busy||open.length>0} onClick={add}>Add to counts</button><button className="t-link" disabled={busy} onClick={()=>save('Skip',[],inv.ref,'Already in my count')}>Already in my count</button></div>
@@ -244,14 +267,15 @@ function CountView(){
  const newInv=Array.isArray(inv)?inv.filter(i=>i.ref&&!handled.has(i.ref)&&nyTime(i.date+' 12:00')>=cutoff):[];
  const usedList=items.filter(x=>info[x.id].used),other=items.filter(x=>!info[x.id].used&&!isPackaging(x)),pack=items.filter(x=>!info[x.id].used&&isPackaging(x));
  const typedLines=Object.entries(typed).filter(([,v])=>v!==''&&isFinite(Number(v))&&Number(v)>=0).map(([id,v])=>({id,amount:Number(v)}));
- const row=x=>{const c=info[x.id];return <div className="sup-row cnt-row" key={x.id}><div className="sup-name"><strong>{x.name}</strong>
+ const row=x=>{const c=info[x.id],u=unitOf(x.id,book);return <div className="sup-row cnt-row" key={x.id}><div className="sup-name"><strong>{x.name}</strong>
+  <small className={u.known?'':'t-red'}>{u.known?'Count in: '+u.name.toLowerCase()+(u.short==='each'?'':' ('+u.short+')'):'SOS unit not known ('+u.why+')'}</small>
   <small>{c.counted?<>Shop Book count: <b>{displayNumber(c.now)}</b>{c.bakesLeft!==null&&<> · about {c.bakesLeft} bake{c.bakesLeft===1?'':'s'} left</>}</>:'Not counted yet'}</small>
   {c.counted&&<small>Counted {displayNumber(c.lastCount.amount)} on {shortDay(c.lastCount.saved)}{c.taken?' · bakes since used '+displayNumber(c.taken):''}{c.added?' · deliveries added '+displayNumber(c.added):''}</small>}
   {!c.counted&&c.perBake>0&&<small>A bake uses about {displayNumber(roundN(c.perBake))}</small>}</div>
-  <input className="cnt-box" type="number" inputMode="decimal" min="0" step="any" placeholder="On shelf" aria-label={'On shelf: '+x.name} value={typed[x.id]??''} onChange={e=>setTyped(t=>({...t,[x.id]:e.target.value}))}/></div>;};
+  <input className="cnt-box" type="number" inputMode="decimal" min="0" step="any" placeholder={u.known&&u.short!=='each'?'On shelf, '+u.short:'On shelf'} aria-label={'On shelf: '+x.name} value={typed[x.id]??''} onChange={e=>setTyped(t=>({...t,[x.id]:e.target.value}))}/></div>;};
  return <>
   {!shared&&<p className="to-test">Practice copy: counts are kept on this phone or iPad until the helper update is installed. Bakes aren’t subtracted yet here.</p>}
-  <p className="sup-recipal">Type what’s on the shelf for anything you count, in the same unit SOS uses for it, and leave the rest blank. After that, recorded bakes take out what they use and invoices add what comes in. Count again any time; the newest count wins.</p>
+  <p className="sup-recipal">Type what’s on the shelf for anything you count, in the unit shown under its name, and leave the rest blank. After that, recorded bakes take out what they use and invoices add what comes in. Count again any time; the newest count wins.</p>
   {inv&&!Array.isArray(inv)&&<p className="sup-recipal">{inv.notReady?'BakeMark invoices show up here once the helper update is installed.':'Your BakeMark invoices couldn’t be read just now.'}</p>}
   {newInv.map(i=><InvoiceCard key={i.ref} inv={i} items={items} book={book} save={save} saveMatch={saveMatch} busy={busy}/>)}
   {msg&&<p className="t-muted" role="status">{msg}</p>}
