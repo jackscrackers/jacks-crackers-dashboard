@@ -672,18 +672,22 @@ const nsAddress=n=>[n.street,n.town,(n.state+' '+n.zip).trim()].filter(Boolean).
 function TakeOrderView(){
  const [shops,setShops]=useState(null),[shopErr,setShopErr]=useState(''),[find,setFind]=useState('');
  const [shop,setShop]=useState(null),[menu,setMenu]=useState(null),[menuErr,setMenuErr]=useState('');
- const [qty,setQty]=useState({}),[note,setNote]=useState(''),[more,setMore]=useState(false);
+ const [qty,setQty]=useState({}),[note,setNote]=useState(''),[more,setMore]=useState(false),[typed,setTyped]=useState({});
  const [saving,setSaving]=useState(false),[saveErr,setSaveErr]=useState(''),[saved,setSaved]=useState(null);
  const [book,setBook]=useState(null),[bookErr,setBookErr]=useState(''),[practice,setPractice]=useState(false);
  const [newForm,setNewForm]=useState(null),[formErr,setFormErr]=useState(null),[newShop,setNewShop]=useState(null);
  const orderId=useRef(newOrderId());
  const loadBook=useCallback(()=>{fetch('/api/takeorder?want=list').then(r=>r.json()).then(r=>{if(r.success){setPractice(!!r.practice);setBook((r.orders||[]).filter(o=>r.practice||o.status!=='Practice'));setBookErr('');}else setBookErr(r.notSetUp?'':'Saved orders couldn’t be read right now.');}).catch(()=>setBookErr('Saved orders couldn’t be read right now.'));},[]);
  useEffect(()=>{fetch('/api/takeorder?want=shops').then(r=>r.json()).then(r=>{if(r.success)setShops(r.shops||[]);else setShopErr(r.notSetUp?'Take an order isn’t set up yet.':'Your shops couldn’t be read right now. Try again in a minute.');}).catch(()=>setShopErr('Your shops couldn’t be read right now. Try again in a minute.'));loadBook();},[loadBook]);
- function pick(name,details){setShop(name);setNewShop(details||null);setMenu(null);setMenuErr('');setQty({});setNote('');setMore(false);setSaveErr('');setSaved(null);orderId.current=newOrderId();window.scrollTo(0,0);
+ function pick(name,details){setShop(name);setNewShop(details||null);setMenu(null);setMenuErr('');setQty({});setTyped({});setNote('');setMore(false);setSaveErr('');setSaved(null);orderId.current=newOrderId();window.scrollTo(0,0);
   fetch('/api/takeorder?want=prices&shop='+encodeURIComponent(name)+(details?'&new=1':'')).then(r=>r.json()).then(r=>{if(r.success)setMenu(r.items||[]);else setMenuErr(r.error||'Prices couldn’t be read right now.');}).catch(()=>setMenuErr('Prices couldn’t be read right now.'));}
+ // An item with no price anywhere (price null) gets a price typed once here (Dec 24, 2026).
+ const typedPrice=s=>{const n=Math.round(Number(typed[s.itemId])*100)/100;return n>0&&n<=500?n:null;};
+ const priceOf=s=>s.price==null?typedPrice(s):s.price;
  const sizes=(menu||[]).flatMap(f=>f.sizes.map(s=>({...s,flavor:f.flavor})));
  const chosen=sizes.filter(s=>(qty[s.itemId]||0)>0);
- const total=Math.round(chosen.reduce((t,s)=>t+Math.round(qty[s.itemId]*s.price*100)/100,0)*100)/100;
+ const needPrice=chosen.filter(s=>priceOf(s)==null);
+ const total=Math.round(chosen.reduce((t,s)=>t+Math.round(qty[s.itemId]*(priceOf(s)||0)*100)/100,0)*100)/100;
  const bump=(s,d)=>setQty(q=>({...q,[s.itemId]:Math.max(0,(q[s.itemId]||0)+d)}));
  const type=(s,v)=>{const n=v===''?0:Math.floor(Number(v));if(Number.isFinite(n)&&n>=0&&n<=5000)setQty(q=>({...q,[s.itemId]:n}));};
  function startNew(){setNewForm({...NS_BLANK,name:find.trim().slice(0,80)});setFormErr(null);setSaved(null);window.scrollTo(0,0);}
@@ -697,9 +701,11 @@ function TakeOrderView(){
   setNewForm(null);setFormErr(null);pick(f.name,f);
  }
  async function save(){
-  if(!chosen.length||saving)return;setSaving(true);setSaveErr('');
-  try{const r=await fetch('/api/takeorder',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id:orderId.current,shop,note,newShop:newShop||undefined,lines:chosen.map(s=>({itemId:s.itemId,qty:qty[s.itemId]}))})}).then(r=>r.json());
-   if(r.success){setSaved({shop:r.shop||shop,total:r.total??total,isNew:!!newShop,practice:r.status==='Practice'});setShop(null);setNewShop(null);setFind('');setMenu(null);setQty({});setNote('');orderId.current=newOrderId();loadBook();window.scrollTo(0,0);}
+  if(!chosen.length||saving)return;
+  if(needPrice.length){setSaveErr('Type a price for '+needPrice.map(s=>s.flavor===s.label?s.label:s.flavor+' '+s.label).join(', ')+'.');return;}
+  setSaving(true);setSaveErr('');
+  try{const r=await fetch('/api/takeorder',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id:orderId.current,shop,note,newShop:newShop||undefined,lines:chosen.map(s=>s.price==null?{itemId:s.itemId,qty:qty[s.itemId],price:typedPrice(s)}:{itemId:s.itemId,qty:qty[s.itemId]})})}).then(r=>r.json());
+   if(r.success){setSaved({shop:r.shop||shop,total:r.total??total,isNew:!!newShop,practice:r.status==='Practice'});setShop(null);setNewShop(null);setFind('');setMenu(null);setQty({});setTyped({});setNote('');orderId.current=newOrderId();loadBook();window.scrollTo(0,0);}
    else setSaveErr(r.error||'The order wasn’t saved. Try again.');}
   catch(e){setSaveErr('The order wasn’t saved. Check the connection and try again.');}
   setSaving(false);
@@ -737,7 +743,8 @@ function TakeOrderView(){
    {bookList}</div>;
  }
  const rows=f=><div className="to-flavor" key={f.flavor}><strong className="to-name">{f.flavor}</strong><div className="to-sizes">{f.sizes.map(s=>{const n=qty[s.itemId]||0,bag=s.size==='bag',step=bag?6:1;return <div className={'to-size'+(n?' to-on':'')} key={s.itemId}>
-  <span className="to-size-top">{bag?'Bags':s.label}<small>{priceText(s.price)}{bag?' a bag':' each'}</small></span>
+  <span className="to-size-top">{bag?'Bags':s.label}<small>{s.price==null?'No price yet':priceText(s.price)+(bag?' a bag':' each')}</small></span>
+  {s.price==null&&<label className="to-typed">Price each $<input inputMode="decimal" value={typed[s.itemId]||''} placeholder="0.00" onChange={e=>{const v=e.target.value.replace(/[^0-9.]/g,'').slice(0,7);setTyped(t=>({...t,[s.itemId]:v}));}} aria-label={'Price each for '+f.flavor+' '+s.label}/></label>}
   <span className="to-step"><button type="button" onClick={()=>bump(s,-step)} aria-label={'Fewer '+f.flavor+' '+s.label} disabled={!n}>−</button>
   <input inputMode="numeric" pattern="[0-9]*" value={n||''} placeholder="0" onChange={e=>type(s,e.target.value.replace(/[^0-9]/g,''))} aria-label={f.flavor+' '+s.label+' quantity'}/>
   <button type="button" onClick={()=>bump(s,step)} aria-label={'More '+f.flavor+' '+s.label}>+</button></span>
@@ -753,7 +760,7 @@ function TakeOrderView(){
    <section className="t-card"><p className="t-muted to-hint">Bags go up a case (6) at a time. Tap the number to type any amount.</p>{main.map(rows)}
     {others.length>0&&(more||otherOn?others.map(rows):<button className="t-link" onClick={()=>setMore(true)}>More flavors ({others.length})</button>)}</section>
    <section className="t-card"><label className="pl-label">Note for this order (optional)<textarea className="to-note" rows="2" maxLength="300" value={note} onChange={e=>setNote(e.target.value)} placeholder="Delivery day, who to ask for…"/></label>
-    <p className="t-muted to-hint">{newShop?'This is a new shop, so prices are your wholesale list. It’s added to SOS along with this order.':'Prices are what this shop paid in SOS last time, or your wholesale list if they haven’t bought that size before.'}</p></section>
+    <p className="t-muted to-hint">{newShop?'This is a new shop, so prices are your wholesale list. It’s added to SOS along with this order.':'Prices are what this shop paid in SOS last time, or your wholesale list if they haven’t bought that size before. For items like S’mores or shortbread it’s what another shop paid last; if no shop has bought it yet, you type the price once.'}</p></section>
    <div className="to-bar">{saveErr&&<p className="pl-note pl-note-dark" role="alert">{saveErr}</p>}
     <div className="to-bar-row"><span><strong>{chosen.length?money(total):'Nothing added yet'}</strong>{chosen.length>0&&<small>{chosen.reduce((t,s)=>t+qty[s.itemId],0)} items</small>}</span>
     <button className="t-gold" disabled={!chosen.length||saving} onClick={save}>{saving?'Saving…':'Save order'}</button></div></div>
@@ -771,9 +778,22 @@ function planRange(view,anchor){
  if(view==='week'){const from=weekStart(anchor);return {from,to:addDays(from,6),days:[0,1,2,3,4,5,6].map(i=>addDays(from,i))};}
  const first=anchor.slice(0,8)+'01';const from=weekStart(first);const d=keyDate(first);const last=new Date(Date.UTC(d.getUTCFullYear(),d.getUTCMonth()+1,0,12)).toISOString().slice(0,10);const to=addDays(weekStart(last),6);const days=[];for(let k=from;k<=to;k=addDays(k,1))days.push(k);return {from,to,days};
 }
+// Planning flavor picker: the fixed list plus every SOS product group it doesn't have yet (S'Mores, a new
+// flavor), read once from SOS through the helper (Dec 24, 2026). If that can't be read, the fixed list is used.
+let extraPlanFlavors=null;
+function usePlanFlavors(){
+ const [extra,setExtra]=useState(extraPlanFlavors||[]);
+ useEffect(()=>{if(extraPlanFlavors)return;fetch('/api/planner?want=products').then(r=>r.json()).then(r=>{if(!r.success)return;
+  const have=PLAN_FLAVORS.map(flavorKey);
+  extraPlanFlavors=(r.groups||[]).filter(g=>!g.known).map(g=>g.name).filter(n=>{const k=flavorKey(n);return k&&!have.some(h=>h.includes(k)||k.includes(h));});
+  setExtra(extraPlanFlavors);}).catch(()=>{});},[]);
+ return [...PLAN_FLAVORS,...extra];
+}
 function NightEditor({night,live,onClose,onSaved,preset,size,onSize}){
  const info=nightKind(night);const parts=(info.flavor||preset||'').split(' and ');
- const [one,setOne]=useState(PLAN_FLAVORS.includes(parts[0])?parts[0]:''),[two,setTwo]=useState(PLAN_FLAVORS.includes(parts[1])?parts[1]:''),[busy,setBusy]=useState(false),[msg,setMsg]=useState('');
+ const planFlavors=usePlanFlavors();
+ const [one,setOne]=useState(planFlavors.includes(parts[0])?parts[0]:''),[two,setTwo]=useState(planFlavors.includes(parts[1])?parts[1]:''),[busy,setBusy]=useState(false),[msg,setMsg]=useState('');
+ useEffect(()=>{if(!one&&parts[0]&&planFlavors.includes(parts[0]))setOne(parts[0]);if(!two&&parts[1]&&planFlavors.includes(parts[1]))setTwo(parts[1]);},[planFlavors.length]);
  const save=async title=>{setBusy(true);setMsg('');try{const r=await fetch('/api/planner',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id:night.id,title})}).then(r=>r.json());if(r.success){onSaved(night.id,r.night?.title||title);}else setMsg(r.notSetUp?'Saving isn’t switched on yet.':(r.error||'That didn’t save. Nothing was changed.'));}catch(e){setMsg('That didn’t save. Nothing was changed.');}setBusy(false);};
  const canSave=live&&night.id;
  const picked=[one,two].filter(Boolean);
@@ -782,8 +802,8 @@ function NightEditor({night,live,onClose,onSaved,preset,size,onSize}){
  <p className="t-muted">{night.start?night.start+(night.end?' – '+night.end:''):''} · Now: <strong>{info.kind==='nobake'?'No bake':info.kind==='planned'?info.flavor:'Open, no flavor yet'}</strong></p>
  {!canSave&&<p className="pl-note">Saving switches on after the one-time setup. Until then this is view only.</p>}
  {canSave&&info.kind!=='nobake'&&<>
- <label className="pl-label">Flavor<select value={one} onChange={e=>setOne(e.target.value)}><option value="">Pick a flavor</option>{PLAN_FLAVORS.map(f=><option key={f}>{f}</option>)}</select></label>
- <label className="pl-label">Second flavor (optional)<select value={two} onChange={e=>setTwo(e.target.value)}><option value="">None</option>{PLAN_FLAVORS.filter(f=>f!==one).map(f=><option key={f}>{f}</option>)}</select></label>
+ <label className="pl-label">Flavor<select value={one} onChange={e=>setOne(e.target.value)}><option value="">Pick a flavor</option>{planFlavors.map(f=><option key={f}>{f}</option>)}</select></label>
+ <label className="pl-label">Second flavor (optional)<select value={two} onChange={e=>setTwo(e.target.value)}><option value="">None</option>{planFlavors.filter(f=>f!==one).map(f=><option key={f}>{f}</option>)}</select></label>
  <div className="pl-actions"><button className="t-gold" disabled={busy||!one} onClick={()=>save('Bake: '+picked.join(' and '))}>{busy?'Saving…':'Save to Bake Days'}</button>
  {info.kind==='planned'&&<button className="pl-plain" disabled={busy} onClick={()=>save('Bake')}>Clear flavor</button>}
  <button className="pl-plain" disabled={busy} onClick={()=>save('No bake')}>Mark No bake</button></div>
@@ -1425,6 +1445,8 @@ body .ab-lbl{font-size:14px}body .chip-lbl{color:var(--tx)}
 .to-step button:disabled{opacity:0.35}
 .to-step input{height:44px;width:100%;min-width:0;text-align:center;font-size:18px;font-weight:700;border-radius:8px;border:1px solid rgba(0,0,0,0.2);font-family:inherit;color:#262626;background:#fff}
 .to-case{color:#3B6D11;font-weight:700;font-size:13px}
+.to-typed{display:flex;align-items:center;gap:6px;font-size:14px;font-weight:600}
+.to-typed input{width:80px;padding:6px 8px;font-size:16px;border:1px solid #c9b98a;border-radius:8px}
 .to-note{width:100%;font:inherit;font-size:16px;padding:10px;border-radius:8px;border:1px solid rgba(0,0,0,0.2);font-weight:400}
 .to-page{padding-bottom:110px}
 .to-bar{position:sticky;bottom:0;background:#262626;color:#fff;border-radius:12px;padding:12px 14px;display:grid;gap:8px;box-shadow:0 -4px 18px rgba(0,0,0,0.25);z-index:20}

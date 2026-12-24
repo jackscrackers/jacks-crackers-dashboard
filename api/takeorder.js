@@ -5,6 +5,9 @@
 // New shop: an order can carry a shop that isn't in SOS yet (name, address, email, phone); the
 // bake script adds it to SOS with the order. On a test copy (Vercel preview) every order is saved
 // as a practice order (number SB-PRACTICE-…), which is never sent to SOS.
+// Dec 24, 2026: the app asks the helper for every SOS product (all=1), so S'Mores, shortbread and any new or
+// returning item show up with no code change. An item with no price anywhere gets a price typed once by
+// Kevin; the helper only takes a typed price for an item it has no price for. An older helper ignores all=1.
 
 async function askHelper(address, params) {
   const reply = await fetch(`${address}?${new URLSearchParams(params)}`, { redirect: "follow" });
@@ -35,8 +38,12 @@ export default async function handler(req, res) {
     const shop = typeof body.shop === "string" ? body.shop.trim() : "";
     const note = typeof body.note === "string" ? body.note.trim().slice(0, 300) : "";
     const lines = Array.isArray(body.lines) ? body.lines : [];
-    const clean = lines.map((l) => ({ itemId: Number(l && l.itemId), qty: Number(l && l.qty) }))
-      .filter((l) => Number.isInteger(l.itemId) && l.itemId > 0 && Number.isInteger(l.qty) && l.qty > 0 && l.qty <= 5000);
+    const clean = lines.map((l) => {
+      const line = { itemId: Number(l && l.itemId), qty: Number(l && l.qty) };
+      if (l && l.price !== undefined && l.price !== null && l.price !== "") line.price = Math.round(Number(l.price) * 100) / 100;
+      return line;
+    }).filter((l) => Number.isInteger(l.itemId) && l.itemId > 0 && Number.isInteger(l.qty) && l.qty > 0 && l.qty <= 5000
+      && (l.price === undefined || (l.price > 0 && l.price <= 500)));
     if (!ID.test(String(body.id || "")) || !shop || shop.length > 120 || !clean.length || clean.length !== lines.length || clean.length > 60) {
       return res.status(400).json({ success: false, error: "That order can't be saved. Check the quantities and try again." });
     }
@@ -46,7 +53,7 @@ export default async function handler(req, res) {
     }
     const id = PRACTICE ? String(body.id).replace(/^SB-(PRACTICE-)?/, "SB-PRACTICE-") : String(body.id);
     try {
-      const ask = { want: "addOrder", id, shop, note, lines: JSON.stringify(clean) };
+      const ask = { want: "addOrder", id, shop, note, lines: JSON.stringify(clean), all: "1" };
       if (newShop) ask.newShop = JSON.stringify(newShop);
       const out = await askHelper(helper, ask);
       return res.status(200).json(out && out.success ? out : { success: false, error: (out && out.error) || "The order wasn't saved." });
@@ -65,7 +72,7 @@ export default async function handler(req, res) {
     if (want === "prices") {
       const shop = String((req.query || {}).shop || "").trim();
       if (!shop || shop.length > 120) return res.status(400).json({ success: false, error: "Pick a shop first." });
-      const ask = { want: "shopPrices", shop };
+      const ask = { want: "shopPrices", shop, all: "1" };
       if (String((req.query || {}).new || "") === "1") ask.newShop = "1";
       const out = await askHelper(helper, ask);
       return res.status(200).json(out && out.success ? out : { success: false, error: (out && out.error) || "Prices couldn't be read right now." });

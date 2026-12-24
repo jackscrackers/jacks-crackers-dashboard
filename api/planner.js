@@ -114,6 +114,23 @@ export default async function handler(req, res) {
     }
   }
 
+  // Every SOS product, grouped (helper version 16), so the Planning flavor picker also offers S'Mores and any
+  // new item without a code change. Read only. An older helper answers "Unknown request": the picker then
+  // keeps its own list.
+  if (req.query && req.query.want === "products") {
+    if (!helper) return res.status(200).json({ success: false, notSetUp: true });
+    try {
+      const out = await askHelper(helper, { want: "products" });
+      if (!out || !out.success || !Array.isArray(out.groups)) return res.status(200).json({ success: false });
+      const groups = out.groups.slice(0, 120).map((g) => ({ name: String((g && g.name) || "").replace(/\s+/g, " ").trim().slice(0, 60), known: !!(g && g.known) }))
+        .filter((g) => g.name && /^[A-Za-z0-9 &'!.,()\-]{1,60}$/.test(g.name));
+      return res.status(200).json({ success: true, groups });
+    } catch (e) {
+      console.error("Products read failed:", e && e.message);
+      return res.status(200).json({ success: false });
+    }
+  }
+
   // Projects tab: Kevin's project list, read only, from the "Projects" tab of the order sheet.
   if (req.query && req.query.want === "projects") {
     if (!helper) return res.status(200).json({ success: false, notSetUp: true });
