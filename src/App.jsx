@@ -501,6 +501,76 @@ function loadOrders(){
  return fetch('/api/orders').then(r=>r.ok?r.json():null).catch(()=>null).then(r=>r&&r.success&&Array.isArray(r.orders)?{orders:r.orders,fromSos:true,synced:r.synced}:old());
 }
 const syncedAt=iso=>{const d=new Date(iso);return isNaN(d)?'':d.toLocaleString('en-US',{timeZone:'America/New_York',month:'short',day:'numeric',hour:'numeric',minute:'2-digit'});};
+// Shop emails (Dec 25, his ask: "developing our own CRM"). Read only, through the planner helper (version 17):
+// it never sends or changes mail and uses no AI. Matched by the email addresses SOS has for each shop. Tapping an
+// email opens it in Gmail. Until the helper update is in, these cards say email reading isn't on yet.
+function mailWhen(iso){const d=new Date(iso);if(isNaN(d))return '';const day=x=>new Intl.DateTimeFormat('en-CA',{timeZone:'America/New_York'}).format(x);const now=new Date();if(day(d)===day(now))return d.toLocaleTimeString('en-US',{timeZone:'America/New_York',hour:'numeric',minute:'2-digit'});if(day(d)===day(new Date(now.getTime()-864e5)))return 'Yesterday';return d.toLocaleDateString('en-US',{timeZone:'America/New_York',month:'short',day:'numeric'});}
+function MailRow({t,title}){return <a className="t-mail" href={t.link} target="_blank" rel="noopener noreferrer"><span className="t-mail-top"><strong>{title}</strong><span className="t-side">{mailWhen(t.date)}</span></span><span className="t-mail-subj">{t.subject}</span>{t.snippet&&<span className="t-muted t-mail-snip">{t.snippet}</span>}</a>;}
+const MAIL_OFF='Email reading comes on with the next helper update.';
+function ReplyList(){
+ const [mail,setMail]=useState(null),[state,setState]=useState('loading'),[all,setAll]=useState(false);
+ useEffect(()=>{fetch('/api/mail').then(r=>r.json()).then(r=>{if(r.success){setMail(r);setState('ok');}else setState(r.notReady?'notset':'error');}).catch(()=>setState('error'));},[]);
+ const list=state==='ok'?mail.threads:[],shown=all?list:list.slice(0,5);
+ return <section className="t-card"><div className="t-head"><h3>To reply to</h3>{state==='ok'&&list.length>0&&<small>{list.length} {list.length===1?'email':'emails'}</small>}</div>
+ {state==='loading'&&<p className="t-muted">Checking your shop emails…</p>}
+ {state==='notset'&&<p className="t-muted">{MAIL_OFF}</p>}
+ {state==='error'&&<p className="t-muted">Your shop emails couldn't be read right now. The rest of Today still works.</p>}
+ {state==='ok'&&!list.length&&<p className="t-muted">No shop emails waiting on you.</p>}
+ {shown.map((t,i)=><MailRow key={t.link+':'+i} t={t} title={t.shop+(t.from&&t.from!==t.shop?' · '+t.from:'')}/>)}
+ {list.length>5&&<button className="t-link" onClick={()=>setAll(a=>!a)}>{all?'Show fewer':'Show all '+list.length+' ›'}</button>}
+ {state==='ok'&&list.length>0&&<p className="t-muted">Shop emails in your inbox from the last 30 days where the shop wrote last. Tap one to open it in Gmail.</p>}
+ </section>;
+}
+function ShopMail({shop}){
+ const [mail,setMail]=useState(null),[state,setState]=useState('loading'),[all,setAll]=useState(false);
+ useEffect(()=>{setState('loading');setAll(false);fetch('/api/mail?shop='+encodeURIComponent(shop)).then(r=>r.json()).then(r=>{if(r.success){setMail(r);setState('ok');}else setState(r.notReady?'notset':'error');}).catch(()=>setState('error'));},[shop]);
+ const list=state==='ok'?mail.threads:[],shown=all?list:list.slice(0,6);
+ return <section className="t-card"><div className="t-head"><h3>Recent emails</h3><small>last 30 days</small></div>
+ {state==='loading'&&<p className="t-muted">Checking emails with this shop…</p>}
+ {state==='notset'&&<p className="t-muted">{MAIL_OFF}</p>}
+ {state==='error'&&<p className="t-muted">Emails with this shop couldn't be read right now.</p>}
+ {state==='ok'&&mail.noAddresses&&<p className="t-muted">SOS has no email address for this shop, so its emails can't be found here.</p>}
+ {state==='ok'&&!mail.noAddresses&&!list.length&&<p className="t-muted">No emails with this shop in the last 30 days.</p>}
+ {shown.map((t,i)=><MailRow key={t.link+':'+i} t={t} title={t.youWroteLast?'You wrote last':t.from}/>)}
+ {list.length>6&&<button className="t-link" onClick={()=>setAll(a=>!a)}>{all?'Show fewer':'Show all '+list.length+' ›'}</button>}
+ </section>;
+}
+// Follow up (Dec 25): a mark and a short note Kevin puts on a shop himself. Never set on its own, no reminders.
+const fuKey=n=>String(n||'').replace(/\s+/g,' ').trim().toLowerCase();
+function useFollowUps(){
+ const [list,setList]=useState(null),[state,setState]=useState('loading');
+ const load=useCallback(()=>fetch('/api/followups').then(r=>r.json()).then(r=>{if(r.success){setList(r.followUps);setState('ok');}else setState(r.notReady?'notset':'error');}).catch(()=>setState('error')),[]);
+ useEffect(()=>{load();},[load]);
+ const save=async(shop,body)=>{try{const r=await fetch('/api/followups',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({shop,...body})}).then(x=>x.json());if(r.success){await load();return '';}return r.notReady?'Follow up comes on with the next helper update.':(r.error||"That wasn't saved. Try again.");}catch(e){return "That wasn't saved. Try again.";}};
+ return {list,state,save};
+}
+function FollowUpBox({shop,fu}){
+ const mark=fu.list&&fu.list.find(f=>fuKey(f.shop)===fuKey(shop));
+ const [editing,setEditing]=useState(false),[note,setNote]=useState(''),[busy,setBusy]=useState(false),[err,setErr]=useState('');
+ useEffect(()=>{setEditing(false);setErr('');},[shop]);
+ const open=()=>{setNote(mark?mark.note:'');setErr('');setEditing(true);};
+ const save=async()=>{setBusy(true);const e=await fu.save(shop,{note});setBusy(false);if(e)setErr(e);else setEditing(false);};
+ const clear=async()=>{setBusy(true);const e=await fu.save(shop,{clear:true});setBusy(false);if(e)setErr(e);};
+ if(fu.state==='notset')return <section className="t-card"><div className="t-head"><h3>Follow up</h3></div><p className="t-muted">Follow up comes on with the next helper update.</p></section>;
+ return <section className="t-card"><div className="t-head"><h3>Follow up</h3>{mark&&<small>marked {shortDate(mark.marked.slice(0,10))}</small>}</div>
+ {fu.state==='loading'&&<p className="t-muted">Loading…</p>}
+ {fu.state==='error'&&<p className="t-muted">Your follow-up list couldn't be read right now.</p>}
+ {fu.state==='ok'&&!editing&&(mark?<>{mark.note?<p className="t-fu-note">{mark.note}</p>:<p className="t-muted">Marked to follow up, no note.</p>}<div className="t-fu-btns"><button className="t-plain" disabled={busy} onClick={open}>Change note</button><button className="t-plain" disabled={busy} onClick={clear}>{busy?'Saving…':'Clear follow up'}</button></div></>
+  :<><p className="t-muted">Not marked.</p><button className="t-gold" onClick={open}>Follow up</button></>)}
+ {editing&&<><textarea className="t-fu-text" rows={3} maxLength={500} value={note} onChange={e=>setNote(e.target.value)} placeholder="A short note, for example what to ask about" aria-label="Follow-up note"/><div className="t-fu-btns"><button className="t-gold" disabled={busy} onClick={save}>{busy?'Saving…':mark?'Save note':'Mark to follow up'}</button><button className="t-plain" disabled={busy} onClick={()=>setEditing(false)}>Cancel</button></div></>}
+ {err&&<p className="t-muted t-red" role="status">{err}</p>}
+ </section>;
+}
+function FollowUpList({fu,shops,onOpen}){
+ const [busy,setBusy]=useState(''),[err,setErr]=useState('');
+ if(fu.state!=='ok'||!fu.list.length)return null;
+ const known=new Set(shops.map(x=>fuKey(x.name)));
+ const clear=async f=>{setBusy(f.shop);setErr('');const e=await fu.save(f.shop,{clear:true});setBusy('');if(e)setErr(e);};
+ return <section className="t-card"><div className="t-head"><h3>Follow up</h3><small>{fu.list.length} {fu.list.length===1?'shop':'shops'} you marked</small></div>
+ {fu.list.map(f=><div className="t-fu-row" key={f.shop}><button className="t-fu-open" disabled={!known.has(fuKey(f.shop))} onClick={()=>onOpen(shops.find(x=>fuKey(x.name)===fuKey(f.shop)).name)}><strong>{f.shop}</strong>{f.note&&<span className="t-muted">{f.note}</span>}</button><button className="t-plain" disabled={busy===f.shop} onClick={()=>clear(f)}>{busy===f.shop?'Clearing…':'Clear'}</button></div>)}
+ {err&&<p className="t-muted t-red" role="status">{err}</p>}
+ </section>;
+}
 function TodayView({workspace,onKitchen,onView}){
  const [orders,setOrders]=useState(null),[orderError,setOrderError]=useState(''),[local]=useState(readReceipts);
  useEffect(()=>{loadOrders().then(r=>setOrders(r.orders)).catch(()=>setOrderError('Orders could not be loaded right now.'));},[]);
@@ -518,7 +588,7 @@ function TodayView({workspace,onKitchen,onView}){
  <div className="t-pair">
  <section className="t-card"><div className="t-head"><h3>Recent orders</h3></div>{orderError&&<p className="t-muted">{orderError}</p>}{!orders&&!orderError&&<p className="t-muted">Loading orders…</p>}{orders?.length===0&&<p className="t-muted">No orders to show.</p>}{orders?.slice(0,3).map((o,i)=><div className="t-row" key={`${o.id}:${i}`}><span className="t-main">{o.customer}</span><span className="t-side">{o.status}</span></div>)}<button className="t-link" onClick={()=>onView('orders')}>All orders ›</button></section>
  <ToOrderCard onView={onView}/>
- <section className="t-card"><div className="t-head"><h3>To reply to</h3></div><p className="t-muted">Shop emails waiting on your answer will show here once email reading is added.</p></section>
+ <ReplyList/>
  </div>
  </div>;
 }
@@ -526,6 +596,7 @@ const money=v=>'$'+Number(v||0).toLocaleString('en-US',{minimumFractionDigits:2,
 const shortDate=d=>{if(!d)return '';const [y,m,day]=d.split('-').map(Number);return new Date(Date.UTC(y,m-1,day,12)).toLocaleDateString('en-US',{timeZone:'UTC',month:'short',day:'numeric',year:'numeric'});};
 function ShopsView(){
  const [shops,setShops]=useState(null),[state,setState]=useState('loading'),[find,setFind]=useState(''),[open,setOpen]=useState(null);
+ const fu=useFollowUps();
  useEffect(()=>{fetch('/api/shops').then(r=>r.json()).then(r=>{if(r.success){setShops(r.shops);setState('ok');}else setState(r.notSetUp?'notset':'error');}).catch(()=>setState('error'));},[]);
  if(state==='loading')return <div className="today"><h2 className="t-hello">Shops</h2><section className="t-card"><p className="t-muted">Loading your shops…</p></section></div>;
  if(state!=='ok')return <div className="today"><h2 className="t-hello">Shops</h2><section className="t-card"><p className="t-muted">{state==='notset'?"Shops isn't set up yet.":"Your shops couldn't be read right now. Try again in a minute."}</p></section></div>;
@@ -536,11 +607,14 @@ function ShopsView(){
  {(shop.town||shop.state)&&<p className="t-where">{[shop.town,shop.state].filter(Boolean).join(', ')}</p>}
  <section className="t-card"><div className="t-facts"><div><span>First order</span><strong>{shortDate(shop.firstOrder)}</strong></div><div><span>Last order</span><strong>{shortDate(shop.lastOrder)}</strong></div><div><span>Orders</span><strong>{shop.orderCount}</strong></div><div><span>Total spent</span><strong>{money(shop.totalSpent)}</strong></div></div>
  {shop.topItems.length>0&&<p className="t-muted t-top">Buys most: {shop.topItems.map(i=>i.name).join(', ')}</p>}</section>
+ <FollowUpBox shop={shop.name} fu={fu}/>
+ <ShopMail shop={shop.name}/>
  <section className="t-card"><div className="t-head"><h3>Orders</h3></div>{shop.orders.map((o,i)=><div className="t-order" key={o.number+':'+i}><div className="t-order-top"><strong>{shortDate(o.date)}</strong><span className="t-side">{o.number} · {money(o.total)}</span></div><div className="t-muted">{o.items.map(it=>it.qty+' '+it.name).join(' · ')||'No items listed'}</div></div>)}</section>
  </div>;
  const q=find.trim().toLowerCase();
  const list=q?shops.filter(x=>x.name.toLowerCase().includes(q)||(x.town||'').toLowerCase().includes(q)):shops;
  return <div className="today"><h2 className="t-hello">Shops</h2>
+ <FollowUpList fu={fu} shops={shops} onOpen={n=>{setOpen(n);window.scrollTo(0,0);}}/>
  <input className="t-search" type="search" placeholder="Find a shop or town" value={find} onChange={e=>setFind(e.target.value)} aria-label="Find a shop or town"/>
  <section className="t-card">{!list.length&&<p className="t-muted">No shops match that.</p>}{list.map(x=><button className="t-shop" key={x.name} onClick={()=>{setOpen(x.name);window.scrollTo(0,0);}}><span className="t-shop-name"><strong>{x.name}</strong>{(x.town||x.state)&&<small>{[x.town,x.state].filter(Boolean).join(', ')}</small>}</span><span className="t-side">Last order {shortDate(x.lastOrder)}<br/>{x.orderCount} {x.orderCount===1?'order':'orders'}</span></button>)}</section>
  </div>;
@@ -1368,6 +1442,19 @@ body .ab-lbl{font-size:14px}body .chip-lbl{color:var(--tx)}
 .t-last{display:flex;flex-direction:column;align-items:flex-end;gap:4px;font-size:14px;font-weight:600}
 .t-pill{border-radius:999px;padding:3px 10px;font-size:12px;font-weight:700;background:#f4f3ef;color:#6b6b65}
 .t-pill.t-ok{background:#EAF3DE;color:#3B6D11}
+.t-mail{display:flex;flex-direction:column;gap:2px;padding:10px 0;border-bottom:1px solid rgba(0,0,0,0.08);text-decoration:none;color:#262626}
+.t-mail:last-of-type{border-bottom:0}
+.t-mail-top{display:flex;justify-content:space-between;gap:10px}
+.t-mail-subj{font-size:15px}
+.t-mail-snip{font-size:14px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.t-fu-note{font-size:15px;white-space:pre-wrap;margin-bottom:8px}
+.t-fu-btns{display:flex;gap:10px;flex-wrap:wrap;margin-top:8px}
+.t-plain{background:#fff;color:#262626;border:1px solid #d8d4c8;border-radius:999px;padding:10px 16px;font-weight:700;font-size:14px;cursor:pointer}
+.t-fu-text{width:100%;font-size:16px;padding:10px 12px;border:1px solid #d8d4c8;border-radius:10px;font-family:inherit;resize:vertical}
+.t-fu-row{display:flex;align-items:center;gap:10px;padding:10px 0;border-bottom:1px solid rgba(0,0,0,0.08)}
+.t-fu-row:last-of-type{border-bottom:0}
+.t-fu-open{flex:1;display:flex;flex-direction:column;gap:2px;text-align:left;background:none;border:0;font:inherit;color:#262626;cursor:pointer;padding:0}
+.t-fu-open:disabled{cursor:default}
 .t-search{width:100%;font-size:16px;padding:12px 14px;border-radius:10px;border:0;font-family:inherit}
 .t-shop{display:flex;justify-content:space-between;align-items:center;gap:12px;width:100%;text-align:left;background:none;border:0;border-bottom:1px solid rgba(0,0,0,0.08);padding:12px 0;font:inherit;color:#262626;cursor:pointer}
 .t-shop:last-child{border-bottom:0}
