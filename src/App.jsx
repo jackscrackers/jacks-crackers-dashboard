@@ -594,27 +594,139 @@ function TodayView({workspace,onKitchen,onView}){
 }
 const money=v=>'$'+Number(v||0).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2});
 const shortDate=d=>{if(!d)return '';const [y,m,day]=d.split('-').map(Number);return new Date(Date.UTC(y,m-1,day,12)).toLocaleDateString('en-US',{timeZone:'UTC',month:'short',day:'numeric',year:'numeric'});};
+// Notes history, people at each shop, prospects and the reorder list (Dec 25, his "Yes, add all four").
+// Notes, added people and prospects are saved by the planner helper (version 17) in the order sheet; nothing is
+// written to SOS. SOS contacts are shown read only. The reorder list only opens when he picks it: no alerts.
+async function crmPost(body){try{const r=await fetch('/api/crm',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}).then(x=>x.json());if(r.success)return {ok:true,id:r.id};return {ok:false,err:r.notReady?'This comes on with the next helper update.':(r.error||"That wasn't saved. Try again.")};}catch(e){return {ok:false,err:"That wasn't saved. Try again."};}}
+const crmDay=t=>{const d=String(t||'').slice(0,10);return /^\d{4}-\d{2}-\d{2}$/.test(d)?shortDate(d):'';};
+function NoteAdder({kind,who,onSaved,label='Add note'}){
+ const [text,setText]=useState(''),[busy,setBusy]=useState(false),[err,setErr]=useState('');
+ const save=async()=>{if(!text.trim())return;setBusy(true);setErr('');const r=await crmPost({action:'note',kind,who,note:text});setBusy(false);if(r.ok){setText('');onSaved();}else setErr(r.err);};
+ return <><textarea className="t-fu-text" rows={2} maxLength={1000} value={text} onChange={e=>setText(e.target.value)} placeholder="Type a note" aria-label="New note"/><div className="t-fu-btns"><button className="t-gold" disabled={busy||!text.trim()} onClick={save}>{busy?'Saving…':label}</button></div>{err&&<p className="t-muted t-red" role="status">{err}</p>}</>;
+}
+function NoteList({notes}){return notes.map(n=><div className="t-note" key={n.id}><span className="t-side">{crmDay(n.added)}{n.from?' · '+n.from:''}</span><p>{n.note}</p></div>);}
+function ShopCrm({shop}){
+ const [info,setInfo]=useState(null),[state,setState]=useState('loading'),[form,setForm]=useState(null),[busy,setBusy]=useState(false),[err,setErr]=useState(''),[allNotes,setAllNotes]=useState(false);
+ const load=useCallback(()=>fetch('/api/crm?shop='+encodeURIComponent(shop)).then(r=>r.json()).then(r=>{if(r.success){setInfo(r);setState('ok');}else setState(r.notReady?'notset':'error');}).catch(()=>setState('error')),[shop]);
+ useEffect(()=>{setState('loading');setForm(null);setErr('');setAllNotes(false);load();},[load]);
+ if(state==='notset')return <section className="t-card"><div className="t-head"><h3>Notes and people</h3></div><p className="t-muted">Notes and people come on with the next helper update.</p></section>;
+ if(state!=='ok')return <section className="t-card"><div className="t-head"><h3>Notes and people</h3></div><p className="t-muted">{state==='loading'?'Loading…':"Notes and people couldn't be read right now."}</p></section>;
+ const notes=Array.isArray(info.notes)?info.notes:[],sos=(info.people&&Array.isArray(info.people.sos))?info.people.sos:[],added=(info.people&&Array.isArray(info.people.added))?info.people.added:[];
+ const addPerson=async()=>{if(!form.name.trim())return;setBusy(true);setErr('');const r=await crmPost({action:'person',shop,...form});setBusy(false);if(r.ok){setForm(null);load();}else setErr(r.err);};
+ const remove=async id=>{setBusy(true);setErr('');const r=await crmPost({action:'personRemove',id});setBusy(false);if(r.ok)load();else setErr(r.err);};
+ return <>
+ <section className="t-card"><div className="t-head"><h3>Notes</h3>{notes.length>0&&<small>newest first</small>}</div>
+ <NoteAdder kind="Shop" who={shop} onSaved={load}/>
+ {!notes.length&&<p className="t-muted">No notes yet.</p>}
+ <NoteList notes={allNotes?notes:notes.slice(0,5)}/>
+ {notes.length>5&&<button className="t-link" onClick={()=>setAllNotes(a=>!a)}>{allNotes?'Show fewer':'Show all '+notes.length+' notes ›'}</button>}
+ </section>
+ <section className="t-card"><div className="t-head"><h3>People</h3></div>
+ {added.map(p=><div className="t-person" key={p.id}><span><strong>{p.name}</strong>{p.role&&<span className="t-muted"> · {p.role}</span>}{p.phone&&<><br/><a href={'tel:'+p.phone.replace(/[^\d+]/g,'')}>{p.phone}</a></>}</span><button className="t-plain" disabled={busy} onClick={()=>remove(p.id)}>Remove</button></div>)}
+ {sos.length>0&&<p className="t-sub">From SOS orders</p>}
+ {sos.map((c,i)=><div className="t-person" key={'s'+i}><span>{c.name&&<><strong>{c.name}</strong><br/></>}{c.email&&<a href={'mailto:'+c.email}>{c.email}</a>}{c.email&&c.phone&&<br/>}{c.phone&&<a href={'tel:'+c.phone.replace(/[^\d+]/g,'')}>{c.phone}</a>}</span><span className="t-side">{crmDay(c.last)}</span></div>)}
+ {!added.length&&!sos.length&&<p className="t-muted">No contacts in SOS for this shop yet.</p>}
+ {form?<div className="t-pform"><input className="t-fu-text" placeholder="Name" value={form.name} maxLength={80} onChange={e=>setForm({...form,name:e.target.value})} aria-label="Name"/><input className="t-fu-text" placeholder="Phone (optional)" value={form.phone} maxLength={40} inputMode="tel" onChange={e=>setForm({...form,phone:e.target.value})} aria-label="Phone"/><input className="t-fu-text" placeholder="Role, for example does the ordering (optional)" value={form.role} maxLength={80} onChange={e=>setForm({...form,role:e.target.value})} aria-label="Role"/><div className="t-fu-btns"><button className="t-gold" disabled={busy||!form.name.trim()} onClick={addPerson}>{busy?'Saving…':'Save person'}</button><button className="t-plain" disabled={busy} onClick={()=>setForm(null)}>Cancel</button></div></div>
+  :<div className="t-fu-btns"><button className="t-plain" onClick={()=>setForm({name:'',phone:'',role:''})}>Add a person</button></div>}
+ {err&&<p className="t-muted t-red" role="status">{err}</p>}
+ <p className="t-muted">People you add are saved in your order sheet, not in SOS.</p>
+ </section></>;
+}
+// Reorder list: shops past their usual time between orders, from the order history Shops already shows.
+// A shop needs at least 3 orders on different days and an order in the last 2 years to have a "usual time".
+function reorderList(shops,todayKey){
+ const day=d=>Date.parse(d+'T12:00:00Z'),now=day(todayKey),out=[];
+ for(const s of shops){try{
+  const dates=[...new Set((s.orders||[]).map(o=>o.date).filter(d=>/^\d{4}-\d{2}-\d{2}$/.test(d)))].sort();
+  if(dates.length<3)continue;
+  const since=Math.round((now-day(dates[dates.length-1]))/864e5);if(since>730||since<0)continue;
+  const gaps=[];for(let i=1;i<dates.length;i++)gaps.push((day(dates[i])-day(dates[i-1]))/864e5);
+  gaps.sort((a,b)=>a-b);const m=gaps.length%2?gaps[(gaps.length-1)/2]:(gaps[gaps.length/2-1]+gaps[gaps.length/2])/2,usual=Math.max(7,Math.round(m));
+  if(since>usual)out.push({name:s.name,town:s.town,state:s.state,last:dates[dates.length-1],usual,since,past:since-usual,ratio:since/usual});
+ }catch(e){}}
+ return out.sort((a,b)=>a.past-b.past);
+}
+const spanWords=d=>d<14?d+' days':d<70?Math.round(d/7)+' weeks':Math.round(d/30.4)+' months';
+function ReorderView({shops,onOpen}){
+ const [more,setMore]=useState(false);
+ const all=reorderList(shops,nyKey(new Date())),list=all.filter(x=>x.ratio<=2),long=all.filter(x=>x.ratio>2);
+ const row=x=><button className="t-shop" key={x.name} onClick={()=>onOpen(x.name)}><span className="t-shop-name"><strong>{x.name}</strong><small>Usually orders every {spanWords(x.usual)}</small></span><span className="t-side">Last order {shortDate(x.last)}<br/>{spanWords(x.since)} ago</span></button>;
+ return <section className="t-card"><div className="t-head"><h3>Past their usual reorder</h3>{list.length>0&&<small>{list.length} {list.length===1?'shop':'shops'}</small>}</div>
+ <p className="t-muted">Shops that have gone longer than usual since their last order, from SOS order history, the ones that just went past first. Only shops with at least 3 orders and one in the last 2 years.</p>
+ {!list.length&&<p className="t-muted">No shops are just past their usual time right now.</p>}
+ {list.map(row)}
+ {long.length>0&&<><p className="t-sub">Gone more than twice their usual time</p>{more?long.map(row):<button className="t-link" onClick={()=>setMore(true)}>Show {long.length} {long.length===1?'shop':'shops'} ›</button>}</>}
+ </section>;
+}
+function ProspectsView({shops,onOpen}){
+ const [list,setList]=useState(null),[state,setState]=useState('loading'),[form,setForm]=useState({name:'',town:''}),[busy,setBusy]=useState(false),[err,setErr]=useState(''),[pick,setPick]=useState(null),[moving,setMoving]=useState(false),[find,setFind]=useState('');
+ const load=useCallback(()=>fetch('/api/crm?want=prospects').then(r=>r.json()).then(r=>{if(r.success&&Array.isArray(r.prospects)){setList(r.prospects);setState('ok');}else setState(r.notReady?'notset':'error');}).catch(()=>setState('error')),[]);
+ useEffect(()=>{load();},[load]);
+ if(state==='notset')return <section className="t-card"><div className="t-head"><h3>Prospects</h3></div><p className="t-muted">Prospects come on with the next helper update.</p></section>;
+ if(state!=='ok')return <section className="t-card"><div className="t-head"><h3>Prospects</h3></div><p className="t-muted">{state==='loading'?'Loading your prospects…':"Your prospects couldn't be read right now."}</p></section>;
+ const add=async()=>{if(form.name.trim().length<2)return;setBusy(true);setErr('');const r=await crmPost({action:'prospect',...form});setBusy(false);if(r.ok){setForm({name:'',town:''});load();}else setErr(r.err);};
+ const p=pick&&list.find(x=>x.id===pick);
+ if(p){
+  const q=find.trim().toLowerCase(),matches=q?shops.filter(x=>x.name.toLowerCase().includes(q)).slice(0,8):[];
+  const move=async name=>{setBusy(true);setErr('');const r=await crmPost({action:'prospectMove',id:p.id,shop:name});setBusy(false);if(r.ok){setMoving(false);setFind('');load();}else setErr(r.err);};
+  return <><button className="t-back" onClick={()=>{setPick(null);setMoving(false);setErr('');}}>‹ All prospects</button>
+  <section className="t-card"><div className="t-head"><h3>{p.name}</h3>{p.town&&<small>{p.town}</small>}</div>
+  {p.status==='Customer'?<p className="t-muted">Became a customer: {p.becameShop}{p.moved?' ('+crmDay(p.moved)+')':''}. Its notes show on that shop's page too.</p>:<p className="t-muted">Added {crmDay(p.added)}</p>}
+  <NoteAdder kind="Prospect" who={p.id} onSaved={load}/>
+  {!p.notes.length&&<p className="t-muted">No notes yet.</p>}
+  <NoteList notes={p.notes}/>
+  {p.status==='Customer'&&shops.some(x=>x.name===p.becameShop)&&<button className="t-link" onClick={()=>onOpen(p.becameShop)}>Open {p.becameShop} ›</button>}
+  </section>
+  {p.status!=='Customer'&&<section className="t-card"><div className="t-head"><h3>It ordered?</h3></div>
+  {!moving?<><p className="t-muted">Once its first order reaches SOS, it shows in Shops. Then you can move it to customers, and its notes go with it.</p><button className="t-plain" onClick={()=>setMoving(true)}>Move to customers</button></>
+   :<><input className="t-search t-boxed" type="search" placeholder="Find the shop it became" value={find} onChange={e=>setFind(e.target.value)} aria-label="Find the shop it became"/>
+   {q&&!matches.length&&<p className="t-muted">No shop by that name in Shops yet. It shows up once its first order reaches SOS.</p>}
+   {matches.map(x=><button className="t-shop" key={x.name} disabled={busy} onClick={()=>move(x.name)}><span className="t-shop-name"><strong>{x.name}</strong>{(x.town||x.state)&&<small>{[x.town,x.state].filter(Boolean).join(', ')}</small>}</span><span className="t-side">Pick</span></button>)}
+   <div className="t-fu-btns"><button className="t-plain" onClick={()=>{setMoving(false);setFind('');}}>Cancel</button></div></>}
+  {err&&<p className="t-muted t-red" role="status">{err}</p>}</section>}
+  </>;
+ }
+ const open=list.filter(x=>x.status!=='Customer'),done=list.filter(x=>x.status==='Customer');
+ return <>
+ <section className="t-card"><div className="t-head"><h3>Add a prospect</h3></div><p className="t-muted">A place you'd like to sell to.</p>
+ <input className="t-fu-text" placeholder="Name" value={form.name} maxLength={100} onChange={e=>setForm({...form,name:e.target.value})} aria-label="Prospect name"/>
+ <input className="t-fu-text" placeholder="Town (optional)" value={form.town} maxLength={60} onChange={e=>setForm({...form,town:e.target.value})} aria-label="Town"/>
+ <div className="t-fu-btns"><button className="t-gold" disabled={busy||form.name.trim().length<2} onClick={add}>{busy?'Saving…':'Add prospect'}</button></div>
+ {err&&<p className="t-muted t-red" role="status">{err}</p>}</section>
+ <section className="t-card"><div className="t-head"><h3>Prospects</h3>{open.length>0&&<small>{open.length}</small>}</div>
+ {!open.length&&<p className="t-muted">No prospects yet.</p>}
+ {open.map(x=><button className="t-shop" key={x.id} onClick={()=>{setPick(x.id);window.scrollTo(0,0);}}><span className="t-shop-name"><strong>{x.name}</strong>{x.town&&<small>{x.town}</small>}</span><span className="t-side">{x.notes.length?'Last note '+crmDay(x.notes[0].added):'No notes yet'}</span></button>)}
+ </section>
+ {done.length>0&&<section className="t-card"><div className="t-head"><h3>Became customers</h3></div>{done.map(x=><button className="t-shop" key={x.id} onClick={()=>{setPick(x.id);window.scrollTo(0,0);}}><span className="t-shop-name"><strong>{x.name}</strong><small>Now {x.becameShop}</small></span><span className="t-side">{crmDay(x.moved)}</span></button>)}</section>}
+ </>;
+}
 function ShopsView(){
  const [shops,setShops]=useState(null),[state,setState]=useState('loading'),[find,setFind]=useState(''),[open,setOpen]=useState(null);
  const fu=useFollowUps();
+ const [tab,setTab]=useState('shops');
  useEffect(()=>{fetch('/api/shops').then(r=>r.json()).then(r=>{if(r.success){setShops(r.shops);setState('ok');}else setState(r.notSetUp?'notset':'error');}).catch(()=>setState('error'));},[]);
  if(state==='loading')return <div className="today"><h2 className="t-hello">Shops</h2><section className="t-card"><p className="t-muted">Loading your shops…</p></section></div>;
  if(state!=='ok')return <div className="today"><h2 className="t-hello">Shops</h2><section className="t-card"><p className="t-muted">{state==='notset'?"Shops isn't set up yet.":"Your shops couldn't be read right now. Try again in a minute."}</p></section></div>;
  const shop=open&&shops.find(x=>x.name===open);
  if(shop)return <div className="today">
- <button className="t-back" onClick={()=>setOpen(null)}>‹ All shops</button>
+ <button className="t-back" onClick={()=>setOpen(null)}>‹ Back to Shops</button>
  <h2 className="t-hello">{shop.name}</h2>
  {(shop.town||shop.state)&&<p className="t-where">{[shop.town,shop.state].filter(Boolean).join(', ')}</p>}
  <section className="t-card"><div className="t-facts"><div><span>First order</span><strong>{shortDate(shop.firstOrder)}</strong></div><div><span>Last order</span><strong>{shortDate(shop.lastOrder)}</strong></div><div><span>Orders</span><strong>{shop.orderCount}</strong></div><div><span>Total spent</span><strong>{money(shop.totalSpent)}</strong></div></div>
  {shop.topItems.length>0&&<p className="t-muted t-top">Buys most: {shop.topItems.map(i=>i.name).join(', ')}</p>}</section>
  <FollowUpBox shop={shop.name} fu={fu}/>
+ <ShopCrm shop={shop.name}/>
  <ShopMail shop={shop.name}/>
  <section className="t-card"><div className="t-head"><h3>Orders</h3></div>{shop.orders.map((o,i)=><div className="t-order" key={o.number+':'+i}><div className="t-order-top"><strong>{shortDate(o.date)}</strong><span className="t-side">{o.number} · {money(o.total)}</span></div><div className="t-muted">{o.items.map(it=>it.qty+' '+it.name).join(' · ')||'No items listed'}</div></div>)}</section>
  </div>;
  const q=find.trim().toLowerCase();
  const list=q?shops.filter(x=>x.name.toLowerCase().includes(q)||(x.town||'').toLowerCase().includes(q)):shops;
- return <div className="today"><h2 className="t-hello">Shops</h2>
- <FollowUpList fu={fu} shops={shops} onOpen={n=>{setOpen(n);window.scrollTo(0,0);}}/>
+ const openShop=n=>{setOpen(n);window.scrollTo(0,0);};
+ const sw=<ViewSwitch label="Shops view" value={tab} onPick={setTab} options={[['shops','Shops'],['reorder','Reorder'],['prospects','Prospects']]}/>;
+ if(tab==='reorder')return <div className="today"><h2 className="t-hello">Shops</h2>{sw}<ReorderView shops={shops} onOpen={openShop}/></div>;
+ if(tab==='prospects')return <div className="today"><h2 className="t-hello">Shops</h2>{sw}<ProspectsView shops={shops} onOpen={openShop}/></div>;
+ return <div className="today"><h2 className="t-hello">Shops</h2>{sw}
+ <FollowUpList fu={fu} shops={shops} onOpen={openShop}/>
  <input className="t-search" type="search" placeholder="Find a shop or town" value={find} onChange={e=>setFind(e.target.value)} aria-label="Find a shop or town"/>
  <section className="t-card">{!list.length&&<p className="t-muted">No shops match that.</p>}{list.map(x=><button className="t-shop" key={x.name} onClick={()=>{setOpen(x.name);window.scrollTo(0,0);}}><span className="t-shop-name"><strong>{x.name}</strong>{(x.town||x.state)&&<small>{[x.town,x.state].filter(Boolean).join(', ')}</small>}</span><span className="t-side">Last order {shortDate(x.lastOrder)}<br/>{x.orderCount} {x.orderCount===1?'order':'orders'}</span></button>)}</section>
  </div>;
@@ -1455,6 +1567,13 @@ body .ab-lbl{font-size:14px}body .chip-lbl{color:var(--tx)}
 .t-fu-row:last-of-type{border-bottom:0}
 .t-fu-open{flex:1;display:flex;flex-direction:column;gap:2px;text-align:left;background:none;border:0;font:inherit;color:#262626;cursor:pointer;padding:0}
 .t-fu-open:disabled{cursor:default}
+.t-note{padding:9px 0;border-bottom:1px solid rgba(0,0,0,0.08)}
+.t-note:last-of-type{border-bottom:0}
+.t-note p{font-size:15px;white-space:pre-wrap;margin-top:2px}
+.t-person{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:9px 0;border-bottom:1px solid rgba(0,0,0,0.08);font-size:15px}
+.t-person a{color:#2d6a3f;word-break:break-all}
+.t-pform{display:flex;flex-direction:column;gap:8px;margin-top:8px}
+.t-boxed{border:1px solid #d8d4c8}
 .t-search{width:100%;font-size:16px;padding:12px 14px;border-radius:10px;border:0;font-family:inherit}
 .t-shop{display:flex;justify-content:space-between;align-items:center;gap:12px;width:100%;text-align:left;background:none;border:0;border-bottom:1px solid rgba(0,0,0,0.08);padding:12px 0;font:inherit;color:#262626;cursor:pointer}
 .t-shop:last-child{border-bottom:0}
