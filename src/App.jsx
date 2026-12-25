@@ -539,9 +539,9 @@ function ShopMail({shop}){
 const fuKey=n=>String(n||'').replace(/\s+/g,' ').trim().toLowerCase();
 function useFollowUps(){
  const [list,setList]=useState(null),[state,setState]=useState('loading');
- const load=useCallback(()=>fetch('/api/followups').then(r=>r.json()).then(r=>{if(r.success){setList(r.followUps);setState('ok');}else setState(r.notReady?'notset':'error');}).catch(()=>setState('error')),[]);
+ const load=useCallback(()=>fetch('/api/crm?want=followups').then(r=>r.json()).then(r=>{if(r.success){setList(r.followUps);setState('ok');}else setState(r.notReady?'notset':'error');}).catch(()=>setState('error')),[]);
  useEffect(()=>{load();},[load]);
- const save=async(shop,body)=>{try{const r=await fetch('/api/followups',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({shop,...body})}).then(x=>x.json());if(r.success){await load();return '';}return r.notReady?'Follow up comes on with the next helper update.':(r.error||"That wasn't saved. Try again.");}catch(e){return "That wasn't saved. Try again.";}};
+ const save=async(shop,body)=>{try{const r=await fetch('/api/crm',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'followUp',shop,...body})}).then(x=>x.json());if(r.success){await load();return '';}return r.notReady?'Follow up comes on with the next helper update.':(r.error||"That wasn't saved. Try again.");}catch(e){return "That wasn't saved. Try again.";}};
  return {list,state,save};
 }
 function FollowUpBox({shop,fu}){
