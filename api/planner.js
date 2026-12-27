@@ -143,7 +143,7 @@ export default async function handler(req, res) {
         name: text(p && p.name, 120), goal: text(p && p.goal, 600), status: text(p && p.status, 40),
         who: text(p && p.who, 40), business: text(p && p.business, 60), next: text(p && p.next, 600),
         waitingOn: text(p && p.waitingOn, 60), check: text(p && p.check, 20), last: text(p && p.last, 20),
-        where: text(p && p.where, 300), closeness: text(p && p.closeness, 30),
+        where: text(p && p.where, 300), closeness: text(p && p.closeness, 30), focus: text(p && p.focus, 80),
       })).filter((p) => p.name);
       return res.status(200).json({ success: true, projects });
     } catch (e) {
