@@ -494,7 +494,7 @@ function ProjectGlance({onView}){
  {state==='loading'&&<p className="t-muted">Loading your projects…</p>}
  {state==='notset'&&<p className="t-muted">Your project list isn't connected yet.</p>}
  {state==='error'&&<p className="t-muted">Your projects couldn't be read right now.</p>}
- {state==='ok'&&<div className="t-pjlist">{building.map((p,i)=><button type="button" className="t-pjline" key={p.name+':'+i} onClick={()=>setOpen(p)}>{p.name}</button>)}{!building.length&&<p className="t-muted">Nothing being built right now.</p>}</div>}
+ {state==='ok'&&<div className="t-pjlist">{building.map((p,i)=><button type="button" className="t-pjline" key={p.name+':'+i} onClick={()=>setOpen(p)}>{p.name}{p.focus&&<span className="t-pjfocus">: {p.focus}</span>}</button>)}{!building.length&&<p className="t-muted">Nothing being built right now.</p>}</div>}
  {state==='ok'&&<button className="t-link t-tunes" onClick={()=>onView('projects')}>{tunes===0?'No tune-ups waiting':tunes===1?'1 tune-up waiting':tunes+' tune-ups waiting'} ›</button>}
  {open&&<ProjectSheet p={open} onClose={()=>setOpen(null)} onView={onView}/>}
  </section>;
@@ -1894,6 +1894,7 @@ button.t-row.t-tap:last-of-type{border-bottom:0}
 .t-pjbox.pj-fit .t-pjlist{flex:1;min-height:0;max-height:none}
 .t-pjline{display:block;width:100%;background:none;border:0;border-bottom:1px solid #d8d4c8;padding:7px 0;font:inherit;font-size:15px;color:#262626;text-align:left;cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .t-pjline:last-child{border-bottom:0}
+.t-pjfocus{color:#4a4a44}
 .t-tunes{margin-top:6px}
 .pj-sheet p{margin:6px 0;line-height:1.45}
 .pj-sheet{max-height:85vh;overflow-y:auto}
