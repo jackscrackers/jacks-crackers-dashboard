@@ -1897,6 +1897,12 @@ button.t-row.t-tap:last-of-type{border-bottom:0}
 .t-tunes{margin-top:6px}
 .pj-sheet p{margin:6px 0;line-height:1.45}
 .pj-sheet{max-height:85vh;overflow-y:auto}
+
+/* Dec 27 call: the eye lands top left first, so Baking this week is the boldest box; clear gaps between boxes */
+.t-top>.t-card:first-child{border-top:4px solid #285f39}
+.t-top>.t-card:first-child .t-head h3{font-size:19px;font-weight:800;color:#1d4429}
+.t-pair{gap:16px}
+.t-pair+.t-pair{margin-top:16px}
 `;
 
 function Panel({title,dot,children}){
