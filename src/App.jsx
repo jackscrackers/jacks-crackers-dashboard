@@ -441,7 +441,7 @@ function BakeWeek({onView,workspace}){
  const fig=plan&&ready?weekFigures(rows,plan,extras,todayKey):null;
  const line=n=>{if(!fig||!n.parts.length)return null;return n.parts.map((p,i)=><span key={i} className="t-fig">{n.parts.length>1?p.name+' — ':''}Batch: {displayNumber(Math.round(p.bags))} bags{p.known?(typeof p.owed==='number'?<> · Owed: {displayNumber(Math.round(p.owed))} bags</>:null):<> · not in What needs baking yet</>}</span>);};
  const sized=(size,shared)=>{const n=pick;setPick(null);if(shared)setLive(l=>l&&{...l,nights:l.nights.map(x=>x.id===n.id?{...x,size}:x)});setSizes(readSizes());setNote(`${n.flavor} on ${fmtKey(n.date,{weekday:'short',month:'short',day:'numeric'})} is now a batch of ${size}.`+(shared?'':' Saved on this phone or iPad only for now; it shows on every device once the helper update is installed.'));};
- return <section className="t-card"><div className="t-head"><h3>Baking this week</h3><small>from your Bake Days calendar</small></div>
+ return <section className="t-card"><div className="t-head"><Spot name="baking"/><h3>Baking this week</h3><small>from your Bake Days calendar</small></div>
  {!ready&&state==='loading'&&<p className="t-muted">Loading Bake Days…</p>}
  {!ready&&state==='notset'&&<p className="t-muted">The bake week isn't set up yet.</p>}
  {!ready&&state==='error'&&<p className="t-muted">Bake Days couldn't be read right now. The rest of Today still works.</p>}
@@ -467,7 +467,7 @@ function ProjectGlance({onView}){
  const live=list?list.filter(p=>pjStage(p)!=='aside'):[];
  const need=live.filter(pjYes).sort((a,b)=>(pjDay(b.last)||0)-(pjDay(a.last)||0));
  const count=k=>live.filter(p=>pjStage(p)===k).length;
- return <section className="t-card"><div className="t-head"><h3>Projects</h3><small>a quick overview</small></div>
+ return <section className="t-card"><div className="t-head"><Spot name="projects"/><h3>Projects</h3><small>a quick overview</small></div>
  {state==='loading'&&<p className="t-muted">Loading your projects…</p>}
  {state==='notset'&&<p className="t-muted">Your project list isn't connected yet.</p>}
  {state==='error'&&<p className="t-muted">Your projects couldn't be read right now.</p>}
@@ -485,7 +485,8 @@ function ToOrderCard({onView}){
  useEffect(()=>{fetch('/api/supplies').then(r=>r.json()).then(r=>{if(!r.success||!Array.isArray(r.items)){setState(r&&r.notReady?'notset':'error');return;}const marks=mergedMarks(r);
   const out=r.items.filter(isSupply).map(x=>({id:String(x.id),name:supName(x.name)})).filter(x=>{const m=marks[x.id];return m&&(m.low||m.urgent)&&!m.hidden;}).map(x=>({...x,urgent:!!marks[x.id].urgent})).sort((a,b)=>(Number(b.urgent)-Number(a.urgent))||a.name.toLowerCase().localeCompare(b.name.toLowerCase()));
   setList(out);setState('ok');}).catch(()=>setState('error'));},[]);
- return <section className="t-card"><div className="t-head"><h3>To order</h3>{state==='ok'&&list.length>0&&<small>{list.length} {list.length===1?'item':'items'}</small>}</div>
+ if(state==='ok'&&!list.length)return <section className="t-card t-empty"><div className="t-head"><Spot name="toorder"/><h3>To order</h3><button className="t-link" onClick={()=>onView('supplies')}>Nothing to order ›</button></div></section>;
+ return <section className="t-card"><div className="t-head"><Spot name="toorder"/><h3>To order</h3>{state==='ok'&&list.length>0&&<small>{list.length} {list.length===1?'item':'items'}</small>}</div>
  {state==='loading'&&<p className="t-muted">Loading your supplies…</p>}
  {state==='notset'&&<p className="t-muted">The supplies list isn’t set up yet.</p>}
  {state==='error'&&<p className="t-muted">Your supplies couldn’t be read right now.</p>}
@@ -507,18 +508,23 @@ const syncedAt=iso=>{const d=new Date(iso);return isNaN(d)?'':d.toLocaleString('
 function mailWhen(iso){const d=new Date(iso);if(isNaN(d))return '';const day=x=>new Intl.DateTimeFormat('en-CA',{timeZone:'America/New_York'}).format(x);const now=new Date();if(day(d)===day(now))return d.toLocaleTimeString('en-US',{timeZone:'America/New_York',hour:'numeric',minute:'2-digit'});if(day(d)===day(new Date(now.getTime()-864e5)))return 'Yesterday';return d.toLocaleDateString('en-US',{timeZone:'America/New_York',month:'short',day:'numeric'});}
 function MailRow({t,title}){return <a className="t-mail" href={t.link} target="_blank" rel="noopener noreferrer"><span className="t-mail-top"><strong>{title}</strong><span className="t-side">{mailWhen(t.date)}</span></span><span className="t-mail-subj">{t.subject}</span>{t.snippet&&<span className="t-muted t-mail-snip">{t.snippet}</span>}</a>;}
 const MAIL_OFF='Email reading comes on with the next helper update.';
+// Dec 27: helper version 18 keeps only shop emails from the last 14 days whose newest message asks something, leaves
+// out mail Gmail sorts as Updates or Forums, and skips any Kevin marked Not needed (Gmail itself is never changed).
 function ReplyList(){
- const [mail,setMail]=useState(null),[state,setState]=useState('loading'),[all,setAll]=useState(false);
+ const [mail,setMail]=useState(null),[state,setState]=useState('loading'),[all,setAll]=useState(false),[gone,setGone]=useState({}),[err,setErr]=useState('');
  useEffect(()=>{fetch('/api/mail').then(r=>r.json()).then(r=>{if(r.success){setMail(r);setState('ok');}else setState(r.notReady?'notset':'error');}).catch(()=>setState('error'));},[]);
- const list=state==='ok'?mail.threads:[],shown=all?list:list.slice(0,5);
- return <section className="t-card"><div className="t-head"><h3>To reply to</h3>{state==='ok'&&list.length>0&&<small>{list.length} {list.length===1?'email':'emails'}</small>}</div>
+ const hide=async t=>{setErr('');setGone(g=>({...g,[t.id]:true}));try{const r=await fetch('/api/mail',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'hide',id:t.id})}).then(x=>x.json());if(!r.success){setGone(g=>{const n={...g};delete n[t.id];return n;});setErr(r.notReady?'Not needed comes on with the helper update.':"That wasn't saved. Try again.");}}catch(e){setGone(g=>{const n={...g};delete n[t.id];return n;});setErr("That wasn't saved. Try again.");}};
+ const list=state==='ok'?mail.threads.filter(t=>!gone[t.id]):[],shown=all?list:list.slice(0,5);
+ if(state==='ok'&&!list.length)return <section className="t-card t-empty"><div className="t-head"><Spot name="reply"/><h3>To reply to</h3><small>No emails waiting on you</small></div></section>;
+ return <section className="t-card"><div className="t-head"><Spot name="reply"/><h3>To reply to</h3>{state==='ok'&&list.length>0&&<small>{list.length} {list.length===1?'email':'emails'}</small>}</div>
  {state==='loading'&&<p className="t-muted">Checking your shop emails…</p>}
  {state==='notset'&&<p className="t-muted">{MAIL_OFF}</p>}
  {state==='error'&&<p className="t-muted">Your shop emails couldn't be read right now. The rest of Today still works.</p>}
  {state==='ok'&&!list.length&&<p className="t-muted">No shop emails waiting on you.</p>}
- {shown.map((t,i)=><MailRow key={t.link+':'+i} t={t} title={t.shop+(t.from&&t.from!==t.shop?' · '+t.from:'')}/>)}
+ {shown.map((t,i)=><div className="t-mail-wrap" key={t.link+':'+i}><MailRow t={t} title={t.shop+(t.from&&t.from!==t.shop?' · '+t.from:'')}/>{t.id&&<button type="button" className="t-plain t-small" onClick={()=>hide(t)}>Not needed</button>}</div>)}
+ {err&&<p className="t-muted t-red" role="status">{err}</p>}
  {list.length>5&&<button className="t-link" onClick={()=>setAll(a=>!a)}>{all?'Show fewer':'Show all '+list.length+' ›'}</button>}
- {state==='ok'&&list.length>0&&<p className="t-muted">Shop emails in your inbox from the last 30 days where the shop wrote last. Tap one to open it in Gmail.</p>}
+ {state==='ok'&&list.length>0&&<p className="t-muted">Shop emails from the last 14 days that ask you something. Tap one to open it in Gmail. Not needed takes it off this list only.</p>}
  </section>;
 }
 function ShopMail({shop}){
@@ -571,6 +577,13 @@ function FollowUpList({fu,shops,onOpen}){
  {err&&<p className="t-muted t-red" role="status">{err}</p>}
  </section>;
 }
+// Dec 27 look update. Spot = one of Kevin's small drawings beside a box title; the files live in public/spots/.
+// Until a drawing is added the spot just doesn't show, so nothing waits on the drawings.
+function Spot({name}){const [ok,setOk]=useState(true);return ok?<img className="t-spot" src={'/spots/'+name+'.png'} alt="" aria-hidden="true" onError={()=>setOk(false)}/>:null;}
+// Tapping an order on Today opens that shop in Shops.
+let SHOP_TO_OPEN=null;
+function useWide(){const q='(min-width: 900px)';const [w,setW]=useState(()=>typeof window!=='undefined'&&window.matchMedia?window.matchMedia(q).matches:false);
+ useEffect(()=>{if(!window.matchMedia)return;const m=window.matchMedia(q),f=()=>setW(m.matches);m.addEventListener?m.addEventListener('change',f):m.addListener(f);return()=>{m.removeEventListener?m.removeEventListener('change',f):m.removeListener(f);};},[]);return w;}
 function TodayView({workspace,onKitchen,onView}){
  const [orders,setOrders]=useState(null),[orderError,setOrderError]=useState(''),[local]=useState(readReceipts);
  useEffect(()=>{loadOrders().then(r=>setOrders(r.orders)).catch(()=>setOrderError('Orders could not be loaded right now.'));},[]);
@@ -581,12 +594,10 @@ function TodayView({workspace,onKitchen,onView}){
  return <div className="today">
  <h2 className="t-hello">{greeting()}</h2>
  <div className="t-record"><button className="t-gold" onClick={onKitchen}>Record a completed bake</button>{last&&<div className="t-last"><span>Last bake: {lastNames}{lastBags>0?', '+displayNumber(lastBags)+' bags':''}</span><span className={'t-pill'+(last.status==='POSTED'?' t-ok':'')}>{lastStatus(last.status)}</span></div>}</div>
- <div className="t-pair t-top">
+ <div className="t-flow">
  <BakeWeek onView={onView} workspace={workspace}/>
  <ProjectGlance onView={onView}/>
- </div>
- <div className="t-pair">
- <section className="t-card"><div className="t-head"><h3>Recent orders</h3></div>{orderError&&<p className="t-muted">{orderError}</p>}{!orders&&!orderError&&<p className="t-muted">Loading orders…</p>}{orders?.length===0&&<p className="t-muted">No orders to show.</p>}{orders?.slice(0,3).map((o,i)=><div className="t-row" key={`${o.id}:${i}`}><span className="t-main">{o.customer}</span><span className="t-side">{o.status}</span></div>)}<button className="t-link" onClick={()=>onView('orders')}>All orders ›</button></section>
+ <section className="t-card"><div className="t-head"><Spot name="orders"/><h3>Recent orders</h3></div>{orderError&&<p className="t-muted">{orderError}</p>}{!orders&&!orderError&&<p className="t-muted">Loading orders…</p>}{orders?.length===0&&<p className="t-muted">No orders to show.</p>}{orders?.slice(0,3).map((o,i)=><button type="button" className="t-row t-tap" key={`${o.id}:${i}`} onClick={()=>{SHOP_TO_OPEN=o.customer;onView('shops');}}><span className="t-main">{o.customer}</span><span className="t-side">{o.status}</span></button>)}<button className="t-link" onClick={()=>onView('orders')}>All orders ›</button></section>
  <ToOrderCard onView={onView}/>
  <ReplyList/>
  </div>
@@ -700,16 +711,31 @@ function ProspectsView({shops,onOpen}){
  {done.length>0&&<section className="t-card"><div className="t-head"><h3>Became customers</h3></div>{done.map(x=><button className="t-shop" key={x.id} onClick={()=>{setPick(x.id);window.scrollTo(0,0);}}><span className="t-shop-name"><strong>{x.name}</strong><small>Now {x.becameShop}</small></span><span className="t-side">{crmDay(x.moved)}</span></button>)}</section>}
  </>;
 }
+// Dec 27: when a reorder is about due, worked out from the shop's own order history (same idea as Reorder).
+function dueLine(s,todayKey){try{
+ const day=d=>Date.parse(d+'T12:00:00Z'),dates=[...new Set((s.orders||[]).map(o=>o.date).filter(d=>/^\d{4}-\d{2}-\d{2}$/.test(d)))].sort();
+ if(dates.length<3)return '';
+ const gaps=[];for(let i=1;i<dates.length;i++)gaps.push((day(dates[i])-day(dates[i-1]))/864e5);gaps.sort((a,b)=>a-b);
+ const m=gaps.length%2?gaps[(gaps.length-1)/2]:(gaps[gaps.length/2-1]+gaps[gaps.length/2])/2,usual=Math.max(7,Math.round(m));
+ const last=dates[dates.length-1],since=Math.round((day(todayKey)-day(last))/864e5);if(since<0||since>730)return '';
+ if(since>=usual*2)return 'well past their usual reorder';if(since>=usual)return 'reorder due';
+ return 'next order around '+new Date(day(last)+usual*864e5).toLocaleDateString('en-US',{timeZone:'UTC',month:'short',day:'numeric'});
+}catch(e){return '';}}
+const monthDay=d=>{if(!d)return '';const [y,m,day]=d.split('-').map(Number);return new Date(Date.UTC(y,m-1,day,12)).toLocaleDateString('en-US',{timeZone:'UTC',month:'short',day:'numeric'});};
 function ShopsView(){
  const [shops,setShops]=useState(null),[state,setState]=useState('loading'),[find,setFind]=useState(''),[open,setOpen]=useState(null);
  const fu=useFollowUps();
- const [tab,setTab]=useState('shops');
- useEffect(()=>{fetch('/api/shops').then(r=>r.json()).then(r=>{if(r.success){setShops(r.shops);setState('ok');}else setState(r.notSetUp?'notset':'error');}).catch(()=>setState('error'));},[]);
+ const [tab,setTab]=useState('shops'),[who,setWho]=useState({}),[openOrders,setOpenOrders]=useState({});
+ const wide=useWide();
+ useEffect(()=>{fetch('/api/shops').then(r=>r.json()).then(r=>{if(r.success){setShops(r.shops);setState('ok');}else setState(r.notSetUp?'notset':'error');}).catch(()=>setState('error'));
+  fetch('/api/crm?want=contacts').then(r=>r.json()).then(r=>{if(r&&r.success&&r.contacts&&typeof r.contacts==='object')setWho(r.contacts);}).catch(()=>{});
+  loadOrders().then(r=>{const o={};(r.orders||[]).forEach(x=>{if(x.status==='Open'){const k=fuKey(x.customer);o[k]=(o[k]||0)+1;}});setOpenOrders(o);}).catch(()=>{});},[]);
+ useEffect(()=>{if(state!=='ok'||!SHOP_TO_OPEN)return;const want=SHOP_TO_OPEN;SHOP_TO_OPEN=null;const hit=shops.find(x=>fuKey(x.name)===fuKey(want));if(hit)setOpen(hit.name);else setFind(want);},[state,shops]);
  if(state==='loading')return <div className="today"><h2 className="t-hello">Shops</h2><section className="t-card"><p className="t-muted">Loading your shops…</p></section></div>;
  if(state!=='ok')return <div className="today"><h2 className="t-hello">Shops</h2><section className="t-card"><p className="t-muted">{state==='notset'?"Shops isn't set up yet.":"Your shops couldn't be read right now. Try again in a minute."}</p></section></div>;
  const shop=open&&shops.find(x=>x.name===open);
- if(shop)return <div className="today">
- <button className="t-back" onClick={()=>setOpen(null)}>‹ Back to Shops</button>
+ const detail=shop&&<div className="today">
+ {!wide&&<button className="t-back" onClick={()=>setOpen(null)}>‹ Back to Shops</button>}
  <h2 className="t-hello">{shop.name}</h2>
  {(shop.town||shop.state)&&<p className="t-where">{[shop.town,shop.state].filter(Boolean).join(', ')}</p>}
  <section className="t-card"><div className="t-facts"><div><span>First order</span><strong>{shortDate(shop.firstOrder)}</strong></div><div><span>Last order</span><strong>{shortDate(shop.lastOrder)}</strong></div><div><span>Orders</span><strong>{shop.orderCount}</strong></div><div><span>Total spent</span><strong>{money(shop.totalSpent)}</strong></div></div>
@@ -719,17 +745,27 @@ function ShopsView(){
  <ShopMail shop={shop.name}/>
  <section className="t-card"><div className="t-head"><h3>Orders</h3></div>{shop.orders.map((o,i)=><div className="t-order" key={o.number+':'+i}><div className="t-order-top"><strong>{shortDate(o.date)}</strong><span className="t-side">{o.number} · {money(o.total)}</span></div><div className="t-muted">{o.items.map(it=>it.qty+' '+it.name).join(' · ')||'No items listed'}</div></div>)}</section>
  </div>;
+ if(shop&&!wide)return detail;
  const q=find.trim().toLowerCase();
  const list=q?shops.filter(x=>x.name.toLowerCase().includes(q)||(x.town||'').toLowerCase().includes(q)):shops;
- const openShop=n=>{setOpen(n);window.scrollTo(0,0);};
+ const openShop=n=>{setOpen(n);if(!wide)window.scrollTo(0,0);};
+ const todayKey=nyKey(new Date()),marked=new Set(fu.state==='ok'?fu.list.map(f=>fuKey(f.shop)):[]);
+ const split=el=>wide?<div className="sh-split"><div className="sh-list">{el}</div><div className="sh-detail">{detail||<div className="today"><section className="t-card t-empty"><p className="t-muted">Tap a shop to see its full details here.</p></section></div>}</div></div>:el;
  const sw=<ViewSwitch label="Shops view" value={tab} onPick={setTab} options={[['shops','Shops'],['reorder','Reorder'],['prospects','Prospects']]}/>;
- if(tab==='reorder')return <div className="today"><h2 className="t-hello">Shops</h2>{sw}<ReorderView shops={shops} onOpen={openShop}/></div>;
- if(tab==='prospects')return <div className="today"><h2 className="t-hello">Shops</h2>{sw}<ProspectsView shops={shops} onOpen={openShop}/></div>;
- return <div className="today"><h2 className="t-hello">Shops</h2>{sw}
+ if(tab==='reorder')return split(<div className="today"><h2 className="t-hello">Shops</h2>{sw}<ReorderView shops={shops} onOpen={openShop}/></div>);
+ if(tab==='prospects')return split(<div className="today"><h2 className="t-hello">Shops</h2>{sw}<ProspectsView shops={shops} onOpen={openShop}/></div>);
+ return split(<div className="today"><h2 className="t-hello">Shops</h2>{sw}
  <FollowUpList fu={fu} shops={shops} onOpen={openShop}/>
  <input className="t-search" type="search" placeholder="Find a shop or town" value={find} onChange={e=>setFind(e.target.value)} aria-label="Find a shop or town"/>
- <section className="t-card">{!list.length&&<p className="t-muted">No shops match that.</p>}{list.map(x=><button className="t-shop" key={x.name} onClick={()=>{setOpen(x.name);window.scrollTo(0,0);}}><span className="t-shop-name"><strong>{x.name}</strong>{(x.town||x.state)&&<small>{[x.town,x.state].filter(Boolean).join(', ')}</small>}</span><span className="t-side">Last order {shortDate(x.lastOrder)}<br/>{x.orderCount} {x.orderCount===1?'order':'orders'}</span></button>)}</section>
- </div>;
+ {!list.length&&<section className="t-card"><p className="t-muted">No shops match that.</p></section>}
+ <div className="sh-cards">{list.map(x=>{const k=fuKey(x.name),contact=who[k],due=dueLine(x,todayKey),buys=(x.topItems||[]).slice(0,2).map(i=>i.name);
+  return <button type="button" className={'sh-card'+(open===x.name?' sh-on':'')} key={x.name} onClick={()=>openShop(x.name)}>
+  <span className="sh-top"><strong>{x.name}</strong><span className="sh-last">Last order {monthDay(x.lastOrder)}{due&&<> · {due}</>}</span></span>
+  <span className="sh-line">{[(x.town||x.state)?[x.town,x.state].filter(Boolean).join(', '):'',contact?'Talk to: '+contact:''].filter(Boolean).join(' · ')}</span>
+  {buys.length>0&&<span className="sh-line">Usually buys: {buys.join(', ')}</span>}
+  {(openOrders[k]||marked.has(k))&&<span className="sh-tags">{openOrders[k]?<em className="sh-tag sh-open">{openOrders[k]>1?openOrders[k]+' open orders':'Open order'}</em>:null}{marked.has(k)?<em className="sh-tag">Follow up</em>:null}</span>}
+  </button>;})}</div>
+ </div>);
 }
 // Projects: Kevin's project list as a board, read fresh each time from the "Projects" tab of the order sheet.
 const PJ_STAGES=[
@@ -1796,6 +1832,38 @@ button.t-row.t-tap:last-of-type{border-bottom:0}
 .dev-btn{margin-top:10px;font-size:14px;padding:6px 14px}
 @media(min-width:700px){.pl-week{grid-template-columns:repeat(7,minmax(0,1fr));gap:6px}.pl-week .pl-day{flex-direction:column;align-items:stretch;min-height:220px}.pl-week .pl-date{min-width:0}.pl-week .pl-night,.pl-week .pl-event{width:100%}.pl-sheet{align-items:center}}
 @media(max-width:699px){.pl-month .pl-night span,.pl-month .pl-event span{font-size:10px}.pl-month .pl-day{min-height:70px;padding:4px}}
+/* Dec 27 look update: thinner, softer index-style cards in Shop Book's own green, gold and cream */
+.t-card{border:1px solid #d8d4c8;border-top:3px solid #e8be35;border-radius:8px;padding:10px 14px;box-shadow:none}
+.t-head{align-items:center;margin-bottom:4px;gap:8px}
+.t-head h3{font-size:17px;flex:1;margin:0;line-height:1.25}
+.t-row{padding:7px 0;font-size:15px}
+.t-mail{padding:7px 0}
+.t-link{padding:6px 0 0}
+.t-top>.t-card{min-height:0}
+.t-pair{align-items:start}
+.t-flow{display:grid;gap:10px;align-items:start}
+@media(min-width:700px){.t-flow{display:block;columns:2;column-gap:10px}.t-flow>.t-card{break-inside:avoid;-webkit-column-break-inside:avoid;margin:0 0 10px;display:block;width:100%}}
+.t-empty .t-head{margin:0}
+.t-empty .t-link{padding:0}
+.t-spot{width:30px;height:30px;object-fit:contain;flex:0 0 auto}
+.t-counts button{padding:8px}
+.t-counts b{font-size:22px}
+.t-mail-wrap{display:flex;align-items:flex-start;gap:8px;border-bottom:1px solid rgba(0,0,0,0.08)}
+.t-mail-wrap .t-mail{flex:1;border-bottom:0;min-width:0}
+.t-mail-wrap:last-of-type{border-bottom:0}
+.t-small{padding:6px 10px;font-size:12px;margin-top:8px;white-space:nowrap}
+.sh-cards{display:grid;gap:6px}
+.sh-card{display:flex;flex-direction:column;gap:2px;width:100%;text-align:left;background:#faf9f6;color:#262626;border:1px solid #d8d4c8;border-radius:8px;padding:9px 12px;font:inherit;cursor:pointer;min-height:0!important}
+.sh-card.sh-on{border-color:#e8be35;box-shadow:inset 3px 0 0 #e8be35}
+.sh-top{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:baseline;gap:2px 10px}
+.sh-top strong{font-size:16px}
+.sh-last{font-size:13px;font-weight:600;color:#4a4a44}
+.sh-line{font-size:13px;color:#6b6b65}
+.sh-tags{display:flex;gap:6px;margin-top:3px}
+.sh-tag{font-style:normal;font-size:12px;font-weight:700;border-radius:999px;padding:2px 9px;background:#efe9d9;color:#262626}
+.sh-tag.sh-open{background:#EAF3DE;color:#3B6D11}
+.sh-split{display:grid;grid-template-columns:minmax(300px,2fr) 3fr;gap:16px;align-items:start}
+.sh-detail{position:sticky;top:8px;max-height:calc(100svh - 16px);overflow:auto}
 `;
 
 function Panel({title,dot,children}){

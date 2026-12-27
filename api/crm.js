@@ -8,6 +8,7 @@
 //   POST /api/crm {action:'prospect', name, town}              /   {action:'prospectMove', id, shop}
 // Follow up marks (only the ones Kevin makes himself, in the "Shop Follow Ups" tab) live here too, because the
 // app's plan allows 12 server files:
+//   GET  /api/crm?want=contacts      who Kevin talks to at each shop (helper version 18): { 'shop name lower': 'Name' }
 //   GET  /api/crm?want=followups     /   POST /api/crm {action:'followUp', shop, note}  or  {action:'followUp', shop, clear:true}
 async function askHelper(helper, params) {
   const reply = await fetch(`${helper}?${new URLSearchParams(params)}`, { redirect: "follow" });
@@ -39,6 +40,14 @@ export default async function handler(req, res) {
       const out = await askHelper(helper, params);
       if (unknown(out)) return res.status(200).json({ success: false, notReady: true });
       return res.status(200).json(out && out.success ? { success: true, id: out.id || "", already: !!out.already } : { success: false, error: (out && out.error) || "That wasn't saved. Try again." });
+    }
+    if (req.query?.want === "contacts") {
+      const out = await askHelper(helper, { want: "shopContacts" });
+      if (unknown(out)) return res.status(200).json({ success: false, notReady: true });
+      if (!out || !out.success || !out.contacts || typeof out.contacts !== "object") throw new Error((out && out.error) || "No contacts came back");
+      const contacts = {};
+      for (const [k, v] of Object.entries(out.contacts)) { const name = line(String(v || ""), 80); if (name) contacts[String(k).toLowerCase().slice(0, 120)] = name; }
+      return res.status(200).json({ success: true, contacts });
     }
     if (req.query?.want === "followups") {
       const out = await askHelper(helper, { want: "followUps" });
