@@ -595,11 +595,15 @@ function TodayView({workspace,onKitchen,onView}){
  <h2 className="t-hello">{greeting()}</h2>
  <div className="t-record"><button className="t-gold" onClick={onKitchen}>Record a completed bake</button>{last&&<div className="t-last"><span>Last bake: {lastNames}{lastBags>0?', '+displayNumber(lastBags)+' bags':''}</span><span className={'t-pill'+(last.status==='POSTED'?' t-ok':'')}>{lastStatus(last.status)}</span></div>}</div>
  <div className="t-flow">
- <BakeWeek onView={onView} workspace={workspace}/>
- <section className="t-card"><div className="t-head"><Spot name="orders"/><h3>Recent orders</h3></div>{orderError&&<p className="t-muted">{orderError}</p>}{!orders&&!orderError&&<p className="t-muted">Loading orders…</p>}{orders?.length===0&&<p className="t-muted">No orders to show.</p>}{orders?.slice(0,3).map((o,i)=><button type="button" className="t-row t-tap" key={`${o.id}:${i}`} onClick={()=>{SHOP_TO_OPEN=o.customer;onView('shops');}}><span className="t-main">{o.customer}</span><span className="t-side">{o.status}</span></button>)}<button className="t-link" onClick={()=>onView('orders')}>All orders ›</button></section>
- <ProjectGlance onView={onView}/>
- <ToOrderCard onView={onView}/>
- <ReplyList/>
+ <div className="t-col">
+ <div className="t-o3"><section className="t-card"><div className="t-head"><Spot name="orders"/><h3>Recent orders</h3></div>{orderError&&<p className="t-muted">{orderError}</p>}{!orders&&!orderError&&<p className="t-muted">Loading orders…</p>}{orders?.length===0&&<p className="t-muted">No orders to show.</p>}{orders?.slice(0,3).map((o,i)=><button type="button" className="t-row t-tap" key={`${o.id}:${i}`} onClick={()=>{SHOP_TO_OPEN=o.customer;onView('shops');}}><span className="t-main">{o.customer}</span><span className="t-side">{o.status}</span></button>)}<button className="t-link" onClick={()=>onView('orders')}>All orders ›</button></section></div>
+ <div className="t-o4"><ToOrderCard onView={onView}/></div>
+ <div className="t-o5"><ReplyList/></div>
+ </div>
+ <div className="t-col">
+ <div className="t-o1"><BakeWeek onView={onView} workspace={workspace}/></div>
+ <div className="t-o2"><ProjectGlance onView={onView}/></div>
+ </div>
  </div>
  </div>;
 }
@@ -1842,7 +1846,9 @@ button.t-row.t-tap:last-of-type{border-bottom:0}
 .t-top>.t-card{min-height:0}
 .t-pair{align-items:start}
 .t-flow{display:grid;gap:10px;align-items:start}
-@media(min-width:700px){.t-flow{grid-template-columns:repeat(2,minmax(0,1fr))}}
+.t-col{display:contents}
+.t-o1{order:1}.t-o2{order:2}.t-o3{order:3}.t-o4{order:4}.t-o5{order:5}
+@media(min-width:700px){.t-flow{grid-template-columns:repeat(2,minmax(0,1fr))}.t-col{display:grid;gap:10px;align-content:start}.t-o1,.t-o2,.t-o3,.t-o4,.t-o5{order:0}}
 .t-empty .t-head{margin:0}
 .t-empty .t-link{padding:0}
 .t-spot{width:30px;height:30px;object-fit:contain;flex:0 0 auto}
