@@ -456,27 +456,48 @@ function BakeWeek({onView,workspace}){
  {pick&&<SizeSheet night={pick} flavor={pick.flavor} current={pick.size} onClose={()=>setPick(null)} onSaved={sized}/>}
  </section>;
 }
-// Projects at a glance on Today (Kevin, Dec 16: "a quick project overview"): how many are being worked on,
-// waiting on others and waiting for his check, then the top three that need his check. From the Projects tab
-// only, so things In Development don't show here. Tapping opens Projects.
+// Projects at a glance on Today (Kevin, Dec 27 call: "only one line" per project, "with the option of opening up
+// the window to say this is the entire thing"): one line per project still being built, tap for the whole story.
+// Tune-ups (done and working, with small improvements left) show as one count line; finished projects stay off Today.
+// On a wide screen the box matches the height of Baking this week and scrolls inside, so neither box has empty space.
 const pjYes=p=>/^y(es)?\b/i.test(String(p.check||'').trim());
 const clip=(t,n)=>{t=String(t||'').trim();return t.length>n?t.slice(0,n-1).replace(/\s+\S*$/,'')+'…':t;};
+const pjBuilding=p=>{const k=pjStage(p);return k==='make'||k==='wait';};
+function ProjectSheet({p,onClose,onView}){
+ const who=pjWho(p),stage=pjStage(p);
+ return <div className="pl-sheet" role="dialog" aria-modal="true" aria-label={p.name} onClick={e=>{if(e.target===e.currentTarget)onClose();}}><div className="pl-sheet-box pj-sheet">
+  <div className="t-head"><h3>{p.name}</h3><button className="pl-x" onClick={onClose} aria-label="Close">✕</button></div>
+  {p.goal&&<p>{p.goal}</p>}
+  {p.next&&<p><strong>{stage==='wait'?(who?'Waiting for '+who+':':'Waiting:'):'Where it stands:'}</strong> {p.next}</p>}
+  <div className="pj-meta">
+   {pjMine(p)&&<span className="pj-tag pj-you">Your move</span>}
+   {who&&stage!=='wait'&&<span className="pj-tag pj-oth">Waiting for {who}</span>}
+   {p.business&&<span className={'pj-biz pj-'+(PJ_BIZ_CLASS[pjLow(p.business)]||'xx')}>{p.business}</span>}
+   {p.last&&<span>Last moved {pjShort(p.last)}</span>}
+  </div>
+  {p.where&&<div className="pj-where">{p.where}</div>}
+  <button className="t-link" onClick={()=>{onClose();onView('projects');}}>All projects ›</button>
+ </div></div>;
+}
 function ProjectGlance({onView}){
- const [list,setList]=useState(null),[state,setState]=useState('loading');
+ const [list,setList]=useState(null),[state,setState]=useState('loading'),[open,setOpen]=useState(null);
+ const box=useRef(null);
  useEffect(()=>{fetch('/api/planner?want=projects').then(r=>r.json()).then(r=>{if(r.success&&Array.isArray(r.projects)){setList(r.projects);setState('ok');}else setState(r.notSetUp||r.notReady?'notset':'error');}).catch(()=>setState('error'));},[]);
- const live=list?list.filter(p=>pjStage(p)!=='aside'):[];
- const need=live.filter(pjYes).sort((a,b)=>(pjDay(b.last)||0)-(pjDay(a.last)||0));
- const count=k=>live.filter(p=>pjStage(p)===k).length;
- return <section className="t-card"><div className="t-head"><Spot name="projects"/><h3>Projects</h3><small>a quick overview</small></div>
+ // Match the Baking this week box beside it: same height when the two sit side by side.
+ useEffect(()=>{const me=box.current,mate=me&&me.previousElementSibling;if(!me||!mate)return;
+  const fit=()=>{const side=Math.abs(mate.offsetTop-me.offsetTop)<4;me.style.height=side?Math.max(mate.offsetHeight,220)+'px':'';me.classList.toggle('pj-fit',side);};
+  fit();const ro=typeof ResizeObserver!=='undefined'?new ResizeObserver(fit):null;if(ro){ro.observe(mate);ro.observe(me.parentElement);}window.addEventListener('resize',fit);
+  return()=>{if(ro)ro.disconnect();window.removeEventListener('resize',fit);};},[state]);
+ const building=list?list.filter(pjBuilding).sort((a,b)=>(Number(pjMine(b))-Number(pjMine(a)))||((pjDay(b.last)||0)-(pjDay(a.last)||0))):[];
+ const tunes=list?list.filter(p=>pjStage(p)==='tune').length:0;
+ return <section className="t-card t-pjbox" ref={box}><div className="t-head"><Spot name="projects"/><h3>Projects</h3>{state==='ok'&&<small>{building.length} being built</small>}</div>
  {state==='loading'&&<p className="t-muted">Loading your projects…</p>}
  {state==='notset'&&<p className="t-muted">Your project list isn't connected yet.</p>}
  {state==='error'&&<p className="t-muted">Your projects couldn't be read right now.</p>}
- {state==='ok'&&<><div className="t-counts"><button type="button" onClick={()=>onView('projects')}><b>{count('make')}</b><span>working on now</span></button><button type="button" onClick={()=>onView('projects')}><b>{count('wait')}</b><span>waiting on others</span></button><button type="button" onClick={()=>onView('projects')}><b>{need.length}</b><span>need your check</span></button></div>
-  {need.length>0&&<p className="t-sub">Need your check</p>}
-  {need.slice(0,3).map((p,i)=><button type="button" className="t-pj" key={p.name+':'+i} onClick={()=>onView('projects')}><strong>{p.name}</strong>{p.next&&<span>{clip(p.next,140)}</span>}</button>)}
-  {!need.length&&<p className="t-muted">Nothing needs your check right now.</p>}
-  {need.length>3&&<p className="t-muted">and {need.length-3} more need your check.</p>}</>}
- <button className="t-link" onClick={()=>onView('projects')}>All projects ›</button></section>;
+ {state==='ok'&&<div className="t-pjlist">{building.map((p,i)=><button type="button" className="t-pjline" key={p.name+':'+i} onClick={()=>setOpen(p)}>{p.name}</button>)}{!building.length&&<p className="t-muted">Nothing being built right now.</p>}</div>}
+ {state==='ok'&&<button className="t-link t-tunes" onClick={()=>onView('projects')}>{tunes===0?'No tune-ups waiting':tunes===1?'1 tune-up waiting':tunes+' tune-ups waiting'} ›</button>}
+ {open&&<ProjectSheet p={open} onClose={()=>setOpen(null)} onView={onView}/>}
+ </section>;
 }
 // To order on Today (Kevin, Dec 16): only what he marked himself in Kitchen > Supplies as Running low or
 // Urgent, urgent first. Never SOS stock levels (his words: "it can't be overwhelming").
@@ -771,11 +792,11 @@ function ShopsView(){
 }
 // Projects: Kevin's project list as a board, read fresh each time from the "Projects" tab of the order sheet.
 const PJ_STAGES=[
- {k:'idea',n:'Ideas, not started',w:'Thought about, not begun yet'},
- {k:'make',n:'Working on now',w:'Under way, including ones waiting on you'},
- {k:'wait',n:'Waiting on others',w:'Stopped until someone else replies or acts'},
- {k:'run',n:'Done and in use',w:'Up and running; small things may be left'},
- {k:'aside',n:'Paused or finished',w:'On hold, shelved or completed'}];
+ {k:'build',n:'Being built',w:'Under way, including ones waiting on someone',has:['make','wait'],open:true},
+ {k:'tune',n:'Tune-ups',w:'Done and working, with improvements to make',has:['tune']},
+ {k:'run',n:'Done and working',w:'Up and running, nothing left to do',has:['run']},
+ {k:'idea',n:'Ideas, not started',w:'Thought about, not begun yet',has:['idea']},
+ {k:'aside',n:'Paused or finished',w:'On hold, shelved or completed',has:['aside']}];
 const PJ_BIZ_ORDER=["Jack's Crackers",'Matilda family','Three Cats','Personal / admin'];
 const PJ_BIZ_CLASS={"jack's crackers":'jc','matilda family':'mf','three cats':'tc','personal / admin':'ct'};
 const PJ_CLOSE={'early days':1,'midway':2,'nearly there':3};
@@ -789,9 +810,11 @@ function pjStage(p){
  // Waiting on others means someone outside; a Waiting row that waits on Kevin is his to work on now.
  if(s==='waiting')return pjLow(p.waitingOn)==='you'?'make':'wait';
  if(s==='live'||s==='running')return 'run';
+ // Dec 27 (his call): Status "Tune-up" = done and working, with improvements to make.
+ if(/^tune[\s-]?ups?$|^tweaks?$/.test(s))return 'tune';
  return 'make';
 }
-const pjKnownStatus=s=>['idea','active','in process','waiting','live'].includes(pjLow(s));
+const pjKnownStatus=s=>['idea','active','in process','waiting','live','tune-up','tune up','tune-ups','tweak'].includes(pjLow(s));
 const pjDay=s=>{const m=String(s||'').match(/^(\d{4})-(\d{2})-(\d{2})/);return m?new Date(Number(m[1]),Number(m[2])-1,Number(m[3])):null;};
 const pjShort=s=>{const d=pjDay(s);return d?d.toLocaleDateString('en-US',{month:'short',day:'numeric'}):String(s||'');};
 const pjMine=p=>pjLow(p.waitingOn)==='you';
@@ -873,9 +896,9 @@ function ProjectsBoard({list,view,setView,today}){
    <button type="button" className="pj-me" aria-pressed={view.onlyMe} onClick={()=>setView(v=>({...v,onlyMe:!v.onlyMe}))}>Only my moves</button>
   </div>
   <div className="pj-key"><span>Card color shows how close each project is to done:</span><span><i className="pj-k1"/>Early days</span><span><i className="pj-k2"/>Midway</span><span><i className="pj-k3"/>Nearly there</span></div>
-  <div className="pj-groups">{PJ_STAGES.map(st=>{let items=list.filter(p=>inBiz(p)&&pjStage(p)===st.k);if(view.onlyMe&&st.k!=='aside')items=items.filter(pjMine);items=[...items].sort(st.k==='aside'?byDate:order);
-   return <details className="pj-group" key={st.k} open={st.k==='make'}><summary><span className="pj-gname">{st.n}</span><small>{items.length}</small><span className="pj-what">{st.w}</span></summary>
-    <div className="pj-cards">{items.length?items.map((p,i)=><ProjectCard key={p.name+':'+i} p={p} sunday={sunday} stage={st.k}/>):<p className="pj-empty">Nothing here.</p>}</div></details>;})}</div>
+  <div className="pj-groups">{PJ_STAGES.map(st=>{let items=list.filter(p=>inBiz(p)&&st.has.includes(pjStage(p)));if(view.onlyMe&&st.k!=='aside')items=items.filter(pjMine);items=[...items].sort(st.k==='aside'?byDate:order);
+   return <details className="pj-group" key={st.k} open={!!st.open}><summary><span className="pj-gname">{st.n}</span><small>{items.length}</small><span className="pj-what">{st.w}</span></summary>
+    <div className="pj-cards">{items.length?items.map((p,i)=><ProjectCard key={p.name+':'+i} p={p} sunday={sunday} stage={pjStage(p)}/>):<p className="pj-empty">Nothing here.</p>}</div></details>;})}</div>
   <p className="pj-note">Tap a group's name to open or fold it. From the Projects tab of your order sheet: change a row there and the board shows it the next time you open Projects.</p>
  </div>;
 }
@@ -1864,6 +1887,16 @@ button.t-row.t-tap:last-of-type{border-bottom:0}
 .sh-tag.sh-open{background:#EAF3DE;color:#3B6D11}
 .sh-split{display:grid;grid-template-columns:minmax(300px,2fr) 3fr;gap:16px;align-items:start}
 .sh-detail{position:sticky;top:8px;max-height:calc(100svh - 16px);overflow:auto}
+
+/* Dec 27 call: one line per project on Today, the two top boxes the same height */
+.t-pjbox{display:flex;flex-direction:column}
+.t-pjlist{display:flex;flex-direction:column;max-height:330px;overflow-y:auto}
+.t-pjbox.pj-fit .t-pjlist{flex:1;min-height:0;max-height:none}
+.t-pjline{display:block;width:100%;background:none;border:0;border-bottom:1px solid #d8d4c8;padding:7px 0;font:inherit;font-size:15px;color:#262626;text-align:left;cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.t-pjline:last-child{border-bottom:0}
+.t-tunes{margin-top:6px}
+.pj-sheet p{margin:6px 0;line-height:1.45}
+.pj-sheet{max-height:85vh;overflow-y:auto}
 `;
 
 function Panel({title,dot,children}){
