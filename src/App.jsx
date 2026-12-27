@@ -485,7 +485,7 @@ function ToOrderCard({onView}){
  useEffect(()=>{fetch('/api/supplies').then(r=>r.json()).then(r=>{if(!r.success||!Array.isArray(r.items)){setState(r&&r.notReady?'notset':'error');return;}const marks=mergedMarks(r);
   const out=r.items.filter(isSupply).map(x=>({id:String(x.id),name:supName(x.name)})).filter(x=>{const m=marks[x.id];return m&&(m.low||m.urgent)&&!m.hidden;}).map(x=>({...x,urgent:!!marks[x.id].urgent})).sort((a,b)=>(Number(b.urgent)-Number(a.urgent))||a.name.toLowerCase().localeCompare(b.name.toLowerCase()));
   setList(out);setState('ok');}).catch(()=>setState('error'));},[]);
- if(state==='ok'&&!list.length)return <section className="t-card t-empty"><div className="t-head"><Spot name="toorder"/><h3>To order</h3><button className="t-link" onClick={()=>onView('supplies')}>Nothing to order ›</button></div></section>;
+ if(state==='ok'&&!list.length)return <section className="t-card t-empty"><div className="t-head"><Spot name="empty"/><h3>To order</h3><button className="t-link" onClick={()=>onView('supplies')}>Nothing to order ›</button></div></section>;
  return <section className="t-card"><div className="t-head"><Spot name="toorder"/><h3>To order</h3>{state==='ok'&&list.length>0&&<small>{list.length} {list.length===1?'item':'items'}</small>}</div>
  {state==='loading'&&<p className="t-muted">Loading your supplies…</p>}
  {state==='notset'&&<p className="t-muted">The supplies list isn’t set up yet.</p>}
@@ -515,7 +515,7 @@ function ReplyList(){
  useEffect(()=>{fetch('/api/mail').then(r=>r.json()).then(r=>{if(r.success){setMail(r);setState('ok');}else setState(r.notReady?'notset':'error');}).catch(()=>setState('error'));},[]);
  const hide=async t=>{setErr('');setGone(g=>({...g,[t.id]:true}));try{const r=await fetch('/api/mail',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'hide',id:t.id})}).then(x=>x.json());if(!r.success){setGone(g=>{const n={...g};delete n[t.id];return n;});setErr(r.notReady?'Not needed comes on with the helper update.':"That wasn't saved. Try again.");}}catch(e){setGone(g=>{const n={...g};delete n[t.id];return n;});setErr("That wasn't saved. Try again.");}};
  const list=state==='ok'?mail.threads.filter(t=>!gone[t.id]):[],shown=all?list:list.slice(0,5);
- if(state==='ok'&&!list.length)return <section className="t-card t-empty"><div className="t-head"><Spot name="reply"/><h3>To reply to</h3><small>No emails waiting on you</small></div></section>;
+ if(state==='ok'&&!list.length)return <section className="t-card t-empty"><div className="t-head"><Spot name="empty"/><h3>To reply to</h3><small>No emails waiting on you</small></div></section>;
  return <section className="t-card"><div className="t-head"><Spot name="reply"/><h3>To reply to</h3>{state==='ok'&&list.length>0&&<small>{list.length} {list.length===1?'email':'emails'}</small>}</div>
  {state==='loading'&&<p className="t-muted">Checking your shop emails…</p>}
  {state==='notset'&&<p className="t-muted">{MAIL_OFF}</p>}
@@ -1845,7 +1845,7 @@ button.t-row.t-tap:last-of-type{border-bottom:0}
 .t-pair{align-items:start}
 .t-empty .t-head{margin:0}
 .t-empty .t-link{padding:0}
-.t-spot{width:30px;height:30px;object-fit:contain;flex:0 0 auto}
+.t-spot{width:36px;height:36px;object-fit:contain;flex:0 0 auto}
 .t-counts button{padding:8px}
 .t-counts b{font-size:22px}
 .t-mail-wrap{display:flex;align-items:flex-start;gap:8px;border-bottom:1px solid rgba(0,0,0,0.08)}
