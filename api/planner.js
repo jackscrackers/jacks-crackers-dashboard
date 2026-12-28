@@ -139,7 +139,7 @@ export default async function handler(req, res) {
       const stock = {};
       Object.keys(out.stock || {}).slice(0, 400).forEach((id) => {
         const x = out.stock[id] || {};
-        stock[text(id, 12)] = { label: text(x.label || x.name, 80), category: text(x.category, 60),
+        stock[text(id, 12)] = { label: text(x.label || x.name, 80).replace(/\s*\bBulk\s*\d+\s*oz\.?(?=\s)/i, ""), category: text(x.category, 60),
           onHand: typeof x.onHand === "number" && Number.isFinite(x.onHand) ? x.onHand : null };
       });
       return res.status(200).json({ success: true, orders, stock, synced: text(out.synced, 40), stockSynced: text(out.stockSynced, 40) });
