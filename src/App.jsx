@@ -620,7 +620,7 @@ function TodayView({workspace,onKitchen,onView}){
  <ProjectGlance onView={onView}/>
  </div>
  <div className="t-pair">
- <section className="t-card"><div className="t-head"><Spot name="orders"/><h3>Recent orders</h3></div>{orderError&&<p className="t-muted">{orderError}</p>}{!orders&&!orderError&&<p className="t-muted">Loading orders…</p>}{orders?.length===0&&<p className="t-muted">No orders to show.</p>}{orders?.slice(0,3).map((o,i)=><button type="button" className="t-row t-tap" key={`${o.id}:${i}`} onClick={()=>{SHOP_TO_OPEN=o.customer;onView('shops');}}><span className="t-main">{o.customer}</span><span className="t-side">{o.status}</span></button>)}<button className="t-link" onClick={()=>onView('orders')}>All orders ›</button></section>
+ <section className="t-card"><div className="t-head"><Spot name="orders"/><h3>Recent orders</h3></div>{orderError&&<p className="t-muted">{orderError}</p>}{!orders&&!orderError&&<p className="t-muted">Loading orders…</p>}{orders?.length===0&&<p className="t-muted">No orders to show.</p>}{orders?.slice(0,3).map((o,i)=><button type="button" className="t-row t-tap" key={`${o.id}:${i}`} onClick={()=>{SHOP_TO_OPEN=o.customer;onView('shops');}}><span className="t-main">{o.customer}</span><span className="t-side">{o.status}</span></button>)}{(()=>{const fa=fillAsideCount();return fa.count>0&&<button type="button" className="t-row t-tap" onClick={()=>onView('fill')}><span className="t-main">{fa.count} {fa.count===1?'order':'orders'} set aside</span><span className="t-side">{fa.old>0?<span className="fill-tag fill-partly">{fa.old} over 10 days</span>:'Check ›'}</span></button>;})()}<button className="t-link" onClick={()=>onView('orders')}>All orders ›</button></section>
  <ToOrderCard onView={onView}/>
  <ReplyList/>
  </div>
@@ -1297,13 +1297,20 @@ const AREAS=[['today','Today'],['bake','Bake'],['orders','Orders'],['shops','Sho
 // "Move up" puts an order at the front (several stack in the order tapped); "Set aside" takes an order out
 // of the line until it's put back. Both are kept on this device only. Nothing is written to SOS.
 const FILL_KEY='sb-fill-line-v1';
-function readFill(){try{const x=JSON.parse(localStorage.getItem(FILL_KEY)||'{}')||{};return {front:Array.isArray(x.front)?x.front:[],aside:Array.isArray(x.aside)?x.aside:[]};}catch(e){return {front:[],aside:[]};}}
+// Set-aside orders keep the time they were set aside, so they can't be forgotten: Today shows how many there
+// are, and one set aside for 10 days or more turns gold.
+const FILL_OLD_DAYS=10;
+function readFill(){try{const x=JSON.parse(localStorage.getItem(FILL_KEY)||'{}')||{};const now=Date.now();
+ const aside=(Array.isArray(x.aside)?x.aside:[]).map(a=>typeof a==='string'?{n:a,at:now}:a).filter(a=>a&&typeof a.n==='string').map(a=>({n:a.n,at:Number(a.at)||now}));
+ return {front:Array.isArray(x.front)?x.front.filter(n=>typeof n==='string'):[],aside};}catch(e){return {front:[],aside:[]};}}
+function fillDays(at){return Math.max(0,Math.floor((Date.now()-at)/86400000));}
+function fillAsideCount(){const a=readFill().aside;return {count:a.length,old:a.filter(x=>fillDays(x.at)>=FILL_OLD_DAYS).length};}
 function saveFill(x){try{localStorage.setItem(FILL_KEY,JSON.stringify(x));}catch(e){}}
 // Items made fresh (like s'mores) don't sit on a shelf, so they aren't checked against stock.
 function fillUnchecked(st){return !st||st.onHand===null||/s'?mores/i.test((st.category||'')+' '+(st.label||''));}
 function fillLine(orders,stock,front,aside){
  const byNo={};orders.forEach(o=>{byNo[o.number]=o;});
- const set=new Set(aside),up=front.filter(n=>byNo[n]&&!set.has(n)),upSet=new Set(up);
+ const set=new Set(aside.map(a=>a.n)),up=front.filter(n=>byNo[n]&&!set.has(n)),upSet=new Set(up);
  const line=up.map(n=>byNo[n]).concat(orders.filter(o=>!upSet.has(o.number)&&!set.has(o.number)));
  const left={};Object.keys(stock).forEach(id=>{left[id]=Math.max(0,Number(stock[id].onHand)||0);});
  const rows=line.map(o=>{
@@ -1314,20 +1321,23 @@ function fillLine(orders,stock,front,aside){
    if(take>0)gotAny=true;if(take>=l.qty)full++;else short.push({label:st.label||l.item,need:l.qty-take,of:l.qty});});
   const state=o.unreadable?'unread':!checked?'unchecked':full===checked?'ready':gotAny?'partly':'bake';
   return {...o,state,short,skip,up:upSet.has(o.number)};});
- return {rows,aside:aside.map(n=>byNo[n]).filter(Boolean)};
+ return {rows,aside:aside.filter(a=>byNo[a.n]).map(a=>({...byNo[a.n],days:fillDays(a.at)}))};
 }
 const FILL_WORDS={ready:'Ready to ship',partly:'Partly covered',bake:'Waits on a bake',unchecked:'Not checked',unread:"Couldn't read this order"};
 function FillView(){
  const [data,setData]=useState(null),[state,setState]=useState('loading'),[pick,setPick]=useState(readFill),[showAside,setShowAside]=useState(false);
- useEffect(()=>{fetch('/api/planner?want=fill').then(r=>r.json()).then(r=>{if(r.success&&Array.isArray(r.orders)){setData(r);setState('ok');}else setState(r.notReady?'notready':'error');}).catch(()=>setState('error'));},[]);
+ useEffect(()=>{fetch('/api/planner?want=fill').then(r=>r.json()).then(r=>{if(r.success&&Array.isArray(r.orders)){setData(r);setState('ok');
+  // An order that's no longer open in SOS drops off the set-aside list (not on the made-up example).
+  if(!r.example){const open=new Set(r.orders.map(o=>o.number)),cur=readFill(),keep={front:cur.front.filter(n=>open.has(n)),aside:cur.aside.filter(a=>open.has(a.n))};if(keep.front.length!==cur.front.length||keep.aside.length!==cur.aside.length){setPick(keep);saveFill(keep);}}}else setState(r.notReady?'notready':'error');}).catch(()=>setState('error'));},[]);
  const change=x=>{setPick(x);saveFill(x);};
  if(state!=='ok')return <section className="t-card"><div className="t-head"><h3>Can I fill it?</h3></div><p className="t-muted">{state==='loading'?'Checking your open orders against stock…':state==='notready'?'This comes on with the next helper update.':"Your open orders couldn't be read right now. Nothing was changed."}</p></section>;
  const {rows,aside}=fillLine(data.orders,data.stock,pick.front,pick.aside);
  const count=k=>rows.filter(r=>r.state===k).length;
  const moveUp=n=>change({...pick,front:pick.front.filter(x=>x!==n).concat(n)});
  const moveBack=n=>change({...pick,front:pick.front.filter(x=>x!==n)});
- const setAside=n=>change({front:pick.front.filter(x=>x!==n),aside:pick.aside.filter(x=>x!==n).concat(n)});
- const putBack=n=>change({...pick,aside:pick.aside.filter(x=>x!==n)});
+ const setAside=n=>change({front:pick.front.filter(x=>x!==n),aside:pick.aside.filter(a=>a.n!==n).concat({n,at:Date.now()})});
+ const putBack=n=>change({...pick,aside:pick.aside.filter(a=>a.n!==n)});
+ const oldAside=aside.filter(o=>o.days>=FILL_OLD_DAYS).length;
  const when=t=>{const d=Date.parse(t);return Number.isFinite(d)?new Date(d).toLocaleString('en-US',{timeZone:'America/New_York',weekday:'short',hour:'numeric',minute:'2-digit'}):'';};
  return <><section className="t-card"><div className="t-head"><h3>Can I fill it?</h3><small>{rows.length} open {rows.length===1?'order':'orders'}</small></div>
  {data.example&&<p className="t-muted t-red">Example only: made-up shops, shown on this practice copy until the helper update is in.</p>}
@@ -1343,7 +1353,7 @@ function FillView(){
   <div className="t-fu-btns">{o.up?<button className="t-plain" onClick={()=>moveBack(o.number)}>Back to its place</button>:<button className="t-plain" onClick={()=>moveUp(o.number)}>Move up</button>}<button className="t-plain" onClick={()=>setAside(o.number)}>Set aside</button></div>
  </div>)}
  {!rows.length&&<p className="t-muted">No open orders in the line.</p>}
- {aside.length>0&&<><p className="t-sub">Set aside ({aside.length})</p>{showAside?aside.map(o=><div className="fill-row" key={o.number}><div className="fill-top"><span className="t-shop-name"><strong>{o.shop||o.number}</strong><small>{o.number} · ordered {shortDate(o.date.slice(0,10))}</small></span><button className="t-plain" onClick={()=>putBack(o.number)}>Put back</button></div></div>):<button className="t-link" onClick={()=>setShowAside(true)}>Show set aside orders ›</button>}</>}
+ {aside.length>0&&<><p className="t-sub">Set aside ({aside.length}){oldAside>0&&<span className="fill-tag fill-partly fill-inline">{oldAside} over 10 days</span>}</p>{showAside||oldAside>0?aside.map(o=><div className="fill-row" key={o.number}><div className="fill-top"><span className="t-shop-name"><strong>{o.shop||o.number}</strong><small>{o.number} · ordered {shortDate(o.date.slice(0,10))}</small></span><span className={'fill-tag '+(o.days>=FILL_OLD_DAYS?'fill-partly':'fill-unchecked')}>{o.days>=FILL_OLD_DAYS?`Set aside ${o.days} days, check on it`:o.days===0?'Set aside today':`Set aside ${o.days} ${o.days===1?'day':'days'}`}</span><button className="t-plain" onClick={()=>putBack(o.number)}>Put back</button></div></div>):<button className="t-link" onClick={()=>setShowAside(true)}>Show set aside orders ›</button>}</>}
  </section></>;
 }
 function ViewSwitch({label,value,options,onPick}){return <div className="pl-bar area-switch"><div className="pl-seg" role="group" aria-label={label}>{options.map(([k,l])=><button key={k} className={value===k?'on':''} aria-pressed={value===k} onClick={()=>onPick(k)}>{l}</button>)}</div></div>;}
@@ -1363,7 +1373,7 @@ function Dashboard({workspace,onKitchen,onHelper}){
  const showList=area==='orders'&&orderView==='list';
  useEffect(()=>{if(!showList||orders)return;loadOrders().then(r=>{setOrders(r.orders);setFromSos(!!r.fromSos);const when=r.fromSos?syncedAt(r.synced):'';setOrderNote(r.fromSos?('Open or closed comes from SOS'+(when?', last updated '+when+'.':'.')):'Open or closed couldn’t be read from SOS just now, so these may be out of date.');}).catch(()=>setOrderError('Orders could not be loaded. No example orders are displayed.'));},[showList,orders]);
  // Links from Today still use the old names: 'planning' opens the Bake calendar, 'orders' the order list.
- function go(key){if(key==='planning'){setArea('bake');setBakeView('when');}else if(key==='orders'){setArea('orders');setOrderView('list');}else if(key==='plan'){setArea('bake');setBakeView('what');}else if(key==='supplies'){setArea('kitchen');setKitchenView('supplies');setOrderOpen(n=>n+1);}else if(key==='projects'){setArea('projects');setProjTab('projects');}else setArea(key);window.scrollTo(0,0);}
+ function go(key){if(key==='planning'){setArea('bake');setBakeView('when');}else if(key==='orders'){setArea('orders');setOrderView('list');}else if(key==='fill'){setArea('orders');setOrderView('fill');}else if(key==='plan'){setArea('bake');setBakeView('what');}else if(key==='supplies'){setArea('kitchen');setKitchenView('supplies');setOrderOpen(n=>n+1);}else if(key==='projects'){setArea('projects');setProjTab('projects');}else setArea(key);window.scrollTo(0,0);}
  return <div className="content today-mode"><div className="form-hdr"><h2>Your bake overview</h2><p>See what is needed, then record what you actually made.</p></div><nav className="nav" aria-label="Shop Book areas">{AREAS.map(([key,label])=><button key={key} className={'nav-btn '+(area===key?'active':'')} aria-current={area===key?'page':undefined} onClick={()=>go(key)}>{label}</button>)}</nav>
  {area==='today'&&<TodayView workspace={workspace} onKitchen={onKitchen} onView={go}/>}
  {area==='bake'&&<><div className="today"><div className="t-record"><h2 className="t-hello">Bake</h2><button className="t-gold" onClick={onKitchen}>Record a completed bake</button></div><ViewSwitch label="Bake view" value={bakeView} onPick={setBakeView} options={[['what','What to bake'],['when','When to bake']]}/></div>
@@ -1880,6 +1890,7 @@ button.t-row.t-tap:last-of-type{border-bottom:0}
 .fill-bake{background:#e9e4d6;color:#262626}
 .fill-unchecked,.fill-unread{background:#fff;border:1px solid #d8d4c8;color:#6b6b65}
 .fill-short{margin:6px 0 0 32px}
+.fill-inline{margin-left:8px;text-transform:none;letter-spacing:0}
 .t-urgent{background:#b3261e;color:#fff;border-radius:999px;padding:2px 10px;font-size:12px;font-weight:700}
 .cnt-row{align-items:flex-start}
 .cnt-box{width:110px;flex-shrink:0;border:1px solid rgba(0,0,0,0.25);border-radius:10px;padding:10px;font-size:16px;font-family:inherit}
