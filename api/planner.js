@@ -114,6 +114,41 @@ export default async function handler(req, res) {
     }
   }
 
+  // "Can I fill it?" (helper version 21, Dec 28): every open SOS order with its lines, and the stock of the
+  // items on them. Read only. The app hands the stock out one order at a time. Until helper version 21 is in,
+  // the helper answers "Unknown request": a practice copy then shows a made-up example, the live app says it's coming.
+  if (req.query && req.query.want === "fill") {
+    if (!helper) return res.status(200).json({ success: false, notSetUp: true });
+    const example = () => res.status(200).json({ success: true, example: true, synced: "", stockSynced: "",
+      orders: [
+        { number: "EX-1", date: "2026-12-01 10:00", shop: "Example Shop One", lines: [{ itemId: "e1", qty: 12, item: "Example Red Crackers Retail" }, { itemId: "e2", qty: 6, item: "Example Herb Crackers Retail" }] },
+        { number: "EX-2", date: "2026-12-05 09:00", shop: "Example Shop Two", lines: [{ itemId: "e1", qty: 12, item: "Example Red Crackers Retail" }] },
+        { number: "EX-3", date: "2026-12-09 14:00", shop: "Example Shop Three", lines: [{ itemId: "e2", qty: 6, item: "Example Herb Crackers Retail" }, { itemId: "e3", qty: 4, item: "Example Event Treat" }] },
+        { number: "EX-4", date: "2026-12-12 11:00", shop: "Example Shop Four", lines: [{ itemId: "e1", qty: 6, item: "Example Red Crackers Retail" }] },
+      ],
+      stock: { e1: { label: "Example Red bag", onHand: 20, category: "" }, e2: { label: "Example Herb bag", onHand: 6, category: "" }, e3: { label: "Example Event Treat", onHand: -2, category: "S'Mores Sales" } } });
+    try {
+      const out = await askHelper(helper, { want: "fillCheck" });
+      if (out && out.error === "Unknown request") return process.env.VERCEL_ENV === "preview" ? example() : res.status(200).json({ success: false, notReady: true });
+      if (!out || !out.success || !Array.isArray(out.orders)) throw new Error((out && out.error) || "No answer");
+      const text = (v, n) => String(v == null ? "" : v).replace(/\s+/g, " ").trim().slice(0, n);
+      const orders = out.orders.slice(0, 150).map((o) => ({
+        number: text(o.number, 40), date: text(o.date, 16), shop: text(o.shop, 80), unreadable: !!o.unreadable,
+        lines: (Array.isArray(o.lines) ? o.lines : []).slice(0, 40).map((l) => ({ itemId: text(l.itemId, 12), qty: Number(l.qty) || 0, item: text(l.item, 80) })).filter((l) => l.qty > 0),
+      })).filter((o) => o.number);
+      const stock = {};
+      Object.keys(out.stock || {}).slice(0, 400).forEach((id) => {
+        const x = out.stock[id] || {};
+        stock[text(id, 12)] = { label: text(x.label || x.name, 80), category: text(x.category, 60),
+          onHand: typeof x.onHand === "number" && Number.isFinite(x.onHand) ? x.onHand : null };
+      });
+      return res.status(200).json({ success: true, orders, stock, synced: text(out.synced, 40), stockSynced: text(out.stockSynced, 40) });
+    } catch (e) {
+      console.error("Fill check read failed:", e && e.message);
+      return res.status(200).json({ success: false });
+    }
+  }
+
   // Every SOS product, grouped (helper version 16), so the Planning flavor picker also offers S'Mores and any
   // new item without a code change. Read only. An older helper answers "Unknown request": the picker then
   // keeps its own list.

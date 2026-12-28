@@ -1293,6 +1293,59 @@ function PlanningView({workspace,heading='Planning'}){
 // and the Products shown setting behind a small link. Orders holds Take an order and the open and
 // recent order list. Stock by size sits on each flavor card under "Package quantities".
 const AREAS=[['today','Today'],['bake','Bake'],['orders','Orders'],['shops','Shops'],['kitchen','Kitchen'],['projects','Projects']];
+// "Can I fill it?" (Dec 28): stock is handed out one order at a time, in a line. Oldest order first;
+// "Move up" puts an order at the front (several stack in the order tapped); "Set aside" takes an order out
+// of the line until it's put back. Both are kept on this device only. Nothing is written to SOS.
+const FILL_KEY='sb-fill-line-v1';
+function readFill(){try{const x=JSON.parse(localStorage.getItem(FILL_KEY)||'{}')||{};return {front:Array.isArray(x.front)?x.front:[],aside:Array.isArray(x.aside)?x.aside:[]};}catch(e){return {front:[],aside:[]};}}
+function saveFill(x){try{localStorage.setItem(FILL_KEY,JSON.stringify(x));}catch(e){}}
+// Items made fresh (like s'mores) don't sit on a shelf, so they aren't checked against stock.
+function fillUnchecked(st){return !st||st.onHand===null||/s'?mores/i.test((st.category||'')+' '+(st.label||''));}
+function fillLine(orders,stock,front,aside){
+ const byNo={};orders.forEach(o=>{byNo[o.number]=o;});
+ const set=new Set(aside),up=front.filter(n=>byNo[n]&&!set.has(n)),upSet=new Set(up);
+ const line=up.map(n=>byNo[n]).concat(orders.filter(o=>!upSet.has(o.number)&&!set.has(o.number)));
+ const left={};Object.keys(stock).forEach(id=>{left[id]=Math.max(0,Number(stock[id].onHand)||0);});
+ const rows=line.map(o=>{
+  let checked=0,full=0,gotAny=false;const short=[],skip=[];
+  o.lines.forEach(l=>{const st=stock[l.itemId];
+   if(fillUnchecked(st)){skip.push((st&&st.label)||l.item);return;}
+   checked++;const take=Math.min(left[l.itemId]||0,l.qty);left[l.itemId]=(left[l.itemId]||0)-take;
+   if(take>0)gotAny=true;if(take>=l.qty)full++;else short.push({label:st.label||l.item,need:l.qty-take,of:l.qty});});
+  const state=o.unreadable?'unread':!checked?'unchecked':full===checked?'ready':gotAny?'partly':'bake';
+  return {...o,state,short,skip,up:upSet.has(o.number)};});
+ return {rows,aside:aside.map(n=>byNo[n]).filter(Boolean)};
+}
+const FILL_WORDS={ready:'Ready to ship',partly:'Partly covered',bake:'Waits on a bake',unchecked:'Not checked',unread:"Couldn't read this order"};
+function FillView(){
+ const [data,setData]=useState(null),[state,setState]=useState('loading'),[pick,setPick]=useState(readFill),[showAside,setShowAside]=useState(false);
+ useEffect(()=>{fetch('/api/planner?want=fill').then(r=>r.json()).then(r=>{if(r.success&&Array.isArray(r.orders)){setData(r);setState('ok');}else setState(r.notReady?'notready':'error');}).catch(()=>setState('error'));},[]);
+ const change=x=>{setPick(x);saveFill(x);};
+ if(state!=='ok')return <section className="t-card"><div className="t-head"><h3>Can I fill it?</h3></div><p className="t-muted">{state==='loading'?'Checking your open orders against stock…':state==='notready'?'This comes on with the next helper update.':"Your open orders couldn't be read right now. Nothing was changed."}</p></section>;
+ const {rows,aside}=fillLine(data.orders,data.stock,pick.front,pick.aside);
+ const count=k=>rows.filter(r=>r.state===k).length;
+ const moveUp=n=>change({...pick,front:pick.front.filter(x=>x!==n).concat(n)});
+ const moveBack=n=>change({...pick,front:pick.front.filter(x=>x!==n)});
+ const setAside=n=>change({front:pick.front.filter(x=>x!==n),aside:pick.aside.filter(x=>x!==n).concat(n)});
+ const putBack=n=>change({...pick,aside:pick.aside.filter(x=>x!==n)});
+ const when=t=>{const d=Date.parse(t);return Number.isFinite(d)?new Date(d).toLocaleString('en-US',{timeZone:'America/New_York',weekday:'short',hour:'numeric',minute:'2-digit'}):'';};
+ return <><section className="t-card"><div className="t-head"><h3>Can I fill it?</h3><small>{rows.length} open {rows.length===1?'order':'orders'}</small></div>
+ {data.example&&<p className="t-muted t-red">Example only: made-up shops, shown on this practice copy until the helper update is in.</p>}
+ <p className="t-muted">Stock goes to the orders in this line, top first, and each order only gets what's left after the ones above it. Oldest first, unless you move one up. Nothing here changes SOS.</p>
+ <p className="t-muted"><strong>{count('ready')}</strong> ready to ship · <strong>{count('partly')}</strong> partly covered · <strong>{count('bake')}</strong> wait on a bake{count('unchecked')?<> · {count('unchecked')} not checked</>:null}</p>
+ {!data.example&&data.stockSynced&&<p className="t-muted">Stock last copied from SOS {when(data.stockSynced)}. A bake or shipment since then shows after the next copy.</p>}
+ {pick.front.length>0&&<div className="t-fu-btns"><button className="t-plain" onClick={()=>change({...pick,front:[]})}>Back to oldest first</button></div>}
+ </section>
+ <section className="t-card">{rows.map((o,i)=><div className="fill-row" key={o.number}>
+  <div className="fill-top"><span className="fill-pos">{i+1}</span><span className="t-shop-name"><strong>{o.shop||o.number}</strong><small>{o.number} · ordered {shortDate(o.date.slice(0,10))}{o.up?' · moved up':''}</small></span><span className={'fill-tag fill-'+o.state}>{FILL_WORDS[o.state]}</span></div>
+  {o.short.length>0&&<p className="t-muted fill-short">Short: {o.short.map(x=>`${x.need} of ${x.of} ${x.label}`).join(', ')}</p>}
+  {o.skip.length>0&&<p className="t-muted fill-short">Not checked: {o.skip.join(', ')}</p>}
+  <div className="t-fu-btns">{o.up?<button className="t-plain" onClick={()=>moveBack(o.number)}>Back to its place</button>:<button className="t-plain" onClick={()=>moveUp(o.number)}>Move up</button>}<button className="t-plain" onClick={()=>setAside(o.number)}>Set aside</button></div>
+ </div>)}
+ {!rows.length&&<p className="t-muted">No open orders in the line.</p>}
+ {aside.length>0&&<><p className="t-sub">Set aside ({aside.length})</p>{showAside?aside.map(o=><div className="fill-row" key={o.number}><div className="fill-top"><span className="t-shop-name"><strong>{o.shop||o.number}</strong><small>{o.number} · ordered {shortDate(o.date.slice(0,10))}</small></span><button className="t-plain" onClick={()=>putBack(o.number)}>Put back</button></div></div>):<button className="t-link" onClick={()=>setShowAside(true)}>Show set aside orders ›</button>}</>}
+ </section></>;
+}
 function ViewSwitch({label,value,options,onPick}){return <div className="pl-bar area-switch"><div className="pl-seg" role="group" aria-label={label}>{options.map(([k,l])=><button key={k} className={value===k?'on':''} aria-pressed={value===k} onClick={()=>onPick(k)}>{l}</button>)}</div></div>;}
 function OrderList({orders,fromSos}){
  const row=(o,i)=><div className="order-row" key={`${o.id}:${i}`}><span>{o.id}</span><strong>{o.customer}</strong><span>{o.status}</span></div>;
@@ -1317,8 +1370,8 @@ function Dashboard({workspace,onKitchen,onHelper}){
   {bakeView==='when'?<PlanningView workspace={workspace} heading={null}/>:<section className="bake-what"><PlanView workspace={workspace} onKitchen={onKitchen}/></section>}
   <RecentBakes workspace={workspace}/>
   <div className="area-settings"><button className="t-link" onClick={()=>setSettings(v=>!v)}>{settings?'Hide settings':'Settings: which products show'}</button>{settings&&<ProductVisibility workspace={workspace}/>}</div></>}
- {area==='orders'&&<><div className="today"><h2 className="t-hello">Orders</h2><ViewSwitch label="Orders view" value={orderView} onPick={setOrderView} options={[['take','Take an order'],['list','Open and recent']]}/></div>
-  {orderView==='take'?<TakeOrderView/>:<section className="panel">{orderError&&<p role="alert">{orderError}</p>}{orders&&orderNote&&<p className="t-muted">{orderNote}</p>}{!orders&&!orderError&&<p>Loading orders…</p>}{orders?.length===0&&<p>No orders supplied by this view.</p>}{orders&&orders.length>0&&<OrderList orders={orders} fromSos={fromSos}/>}</section>}</>}
+ {area==='orders'&&<><div className="today"><h2 className="t-hello">Orders</h2><ViewSwitch label="Orders view" value={orderView} onPick={setOrderView} options={[['take','Take an order'],['list','Open and recent'],['fill','Can I fill it?']]}/></div>
+  {orderView==='take'?<TakeOrderView/>:orderView==='fill'?<FillView/>:<section className="panel">{orderError&&<p role="alert">{orderError}</p>}{orders&&orderNote&&<p className="t-muted">{orderNote}</p>}{!orders&&!orderError&&<p>Loading orders…</p>}{orders?.length===0&&<p>No orders supplied by this view.</p>}{orders&&orders.length>0&&<OrderList orders={orders} fromSos={fromSos}/>}</section>}</>}
  {area==='shops'&&<ShopsView/>}
  {area==='kitchen'&&<div className="today"><h2 className="t-hello">Kitchen</h2>
   <ViewSwitch label="Kitchen view" value={kitchenView} onPick={setKitchenView} options={[['supplies','Supplies'],['count','Count'],['recipes','Recipes']]}/>
@@ -1817,6 +1870,16 @@ button.t-row.t-tap:last-of-type{border-bottom:0}
 .t-pj{display:flex;flex-direction:column;gap:2px;width:100%;background:none;border:0;border-bottom:1px solid rgba(0,0,0,0.08);padding:9px 0;font:inherit;color:#262626;text-align:left;cursor:pointer}
 .t-pj span{font-size:13px;color:#4a4a44;line-height:1.4}
 .t-red{color:#b3261e!important}
+.fill-row{border-bottom:1px solid rgba(0,0,0,0.08);padding:10px 0}
+.fill-top{display:flex;align-items:center;gap:10px}
+.fill-top .t-shop-name{flex:1}
+.fill-pos{font-weight:800;color:#285f39;min-width:22px}
+.fill-tag{font-size:13px;font-weight:700;border-radius:999px;padding:4px 10px;white-space:nowrap}
+.fill-ready{background:#285f39;color:#fff}
+.fill-partly{background:#e8be35;color:#262626}
+.fill-bake{background:#e9e4d6;color:#262626}
+.fill-unchecked,.fill-unread{background:#fff;border:1px solid #d8d4c8;color:#6b6b65}
+.fill-short{margin:6px 0 0 32px}
 .t-urgent{background:#b3261e;color:#fff;border-radius:999px;padding:2px 10px;font-size:12px;font-weight:700}
 .cnt-row{align-items:flex-start}
 .cnt-box{width:110px;flex-shrink:0;border:1px solid rgba(0,0,0,0.25);border-radius:10px;padding:10px;font-size:16px;font-family:inherit}
