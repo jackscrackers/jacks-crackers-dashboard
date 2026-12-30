@@ -648,7 +648,7 @@ function TodayView({workspace,onKitchen,onView}){
  <ProjectGlance onView={onView}/>
  </div>
  <div className="t-pair">
- <section className="t-card"><div className="t-head"><Spot name="orders"/><h3>Recent orders</h3></div>{orderError&&<p className="t-muted">{orderError}</p>}{!orders&&!orderError&&<p className="t-muted">Loading orders…</p>}{orders?.length===0&&<p className="t-muted">No orders to show.</p>}{orders?.slice(0,3).map((o,i)=><button type="button" className="t-row t-tap" key={`${o.id}:${i}`} onClick={()=>{SHOP_TO_OPEN=o.customer;onView('shops');}}><span className="t-main">{o.customer}</span><span className="t-side">{o.status}</span></button>)}{(()=>{const fa=fillAsideCount();return fa.count>0&&<button type="button" className="t-row t-tap" onClick={()=>onView('fill')}><span className="t-main">{fa.count} {fa.count===1?'order':'orders'} set aside</span><span className="t-side">{fa.old>0?<span className="fill-tag fill-partly">{fa.old} over 10 days</span>:'Check ›'}</span></button>;})()}<button className="t-link" onClick={()=>onView('orders')}>All orders ›</button></section>
+ <section className="t-card"><div className="t-head"><Spot name="orders"/><h3>Recent orders</h3></div>{orderError&&<p className="t-muted">{orderError}</p>}{!orders&&!orderError&&<p className="t-muted">Loading orders…</p>}{orders?.length===0&&<p className="t-muted">No orders to show.</p>}{orders?.slice(0,3).map((o,i)=><button type="button" className="t-row t-tap" key={`${o.id}:${i}`} onClick={()=>{SHOP_TO_OPEN=o.customer;onView('shops');}}><span className="t-main">{o.customer}</span><span className="t-side">{o.status}</span></button>)}{(()=>{const n=quickNeedShopCount();return n>0&&<button type="button" className="t-row t-tap" onClick={()=>onView('take')}><span className="t-main">{n} {n===1?'order needs':'orders need'} a shop</span><span className="t-side">Add ›</span></button>;})()}{(()=>{const fa=fillAsideCount();return fa.count>0&&<button type="button" className="t-row t-tap" onClick={()=>onView('fill')}><span className="t-main">{fa.count} {fa.count===1?'order':'orders'} set aside</span><span className="t-side">{fa.old>0?<span className="fill-tag fill-partly">{fa.old} over 10 days</span>:'Check ›'}</span></button>;})()}<button className="t-link" onClick={()=>onView('orders')}>All orders ›</button></section>
  <ToOrderCard onView={onView}/>
  <ReplyList/>
  </div>
@@ -934,6 +934,15 @@ const ORDER_MAIN=['Red Wine','White Wine','Tomato Basil','Garlic Herb','Buttermi
 const newOrderId=()=>'SB-'+new Date().toISOString().slice(0,10).replace(/-/g,'')+'-'+Math.random().toString(36).slice(2,8);
 const priceText=p=>'$'+(Math.round(p*100)/100).toFixed(2);
 const takenText=t=>{const m=String(t||'').match(/^(\d{4}-\d{2}-\d{2})[ T](\d{1,2}):(\d{2})/);if(!m)return t||'';const h=Number(m[2]);return shortDate(m[1]).replace(/, \d{4}$/,'')+', '+((h%12)||12)+':'+m[3]+(h<12?' AM':' PM');};
+// Quick orders (Dec 30, 2026, practice copy): an order can start with no shop, and a Wholesale or Retail
+// choice sets the prices (Wholesale counts bags by the case, Retail by the bag). Until the helper update is in,
+// these orders stay on this device only, so nothing is written to the order sheet or sent to SOS.
+const NOSHOP='__noshop__';
+const RETAIL_PRICE={bag:7.00,s15:19.95}; // Kevin's retail list (Hjarni 70930, Nov 25): no 45 oz or 2 oz retail price
+const QUICK_KEY='sb-quick-orders-practice';
+function readQuick(){try{const v=JSON.parse(localStorage.getItem(QUICK_KEY)||'[]');return Array.isArray(v)?v:[];}catch(e){return [];}}
+function writeQuick(list){try{localStorage.setItem(QUICK_KEY,JSON.stringify(list));return true;}catch(e){return false;}}
+function quickNeedShopCount(){return readQuick().filter(o=>o.status==='Needs shop').length;}
 function BookStatus({o}){
  if(o.status==='Practice')return <span className="t-pill">Practice</span>;
  if(o.status==='In SOS')return <span className="t-pill t-ok">In SOS{o.sosNumber?' · '+o.sosNumber:''}</span>;
@@ -954,13 +963,21 @@ function TakeOrderView(){
  const [unit,setUnitState]=useState(()=>{try{return localStorage.getItem('sb-order-unit')==='bags'?'bags':'cases';}catch(e){return 'cases';}});
  const setUnit=u=>{setUnitState(u);try{localStorage.setItem('sb-order-unit',u);}catch(e){}};
  const orderId=useRef(newOrderId());
+ const [kind,setKind]=useState('wholesale'),[quick,setQuick]=useState(readQuick),[addingTo,setAddingTo]=useState(null),[quickMsg,setQuickMsg]=useState('');
+ const pickKind=k=>{setKind(k);setUnit(k==='retail'?'bags':'cases');};
+ const saveQuick=list=>{setQuick(list);return writeQuick(list);};
  const loadBook=useCallback(()=>{fetch('/api/takeorder?want=list').then(r=>r.json()).then(r=>{if(r.success){setPractice(!!r.practice);setBook((r.orders||[]).filter(o=>r.practice||o.status!=='Practice'));setBookErr('');}else setBookErr(r.notSetUp?'':'Saved orders couldn’t be read right now.');}).catch(()=>setBookErr('Saved orders couldn’t be read right now.'));},[]);
  useEffect(()=>{fetch('/api/takeorder?want=shops').then(r=>r.json()).then(r=>{if(r.success)setShops(r.shops||[]);else setShopErr(r.notSetUp?'Take an order isn’t set up yet.':'Your shops couldn’t be read right now. Try again in a minute.');}).catch(()=>setShopErr('Your shops couldn’t be read right now. Try again in a minute.'));loadBook();},[loadBook]);
- function pick(name,details){setShop(name);setNewShop(details||null);setMenu(null);setMenuErr('');setQty({});setTyped({});setNote('');setMore(false);setSaveErr('');setSaved(null);orderId.current=newOrderId();window.scrollTo(0,0);
-  fetch('/api/takeorder?want=prices&shop='+encodeURIComponent(name)+(details?'&new=1':'')).then(r=>r.json()).then(r=>{if(r.success)setMenu(r.items||[]);else setMenuErr(r.error||'Prices couldn’t be read right now.');}).catch(()=>setMenuErr('Prices couldn’t be read right now.'));}
+ function pick(name,details){
+  if(addingTo){const list=quick.map(o=>o.id===addingTo?{...o,shop:name,newShop:details||null,status:'Ready to send',updated:new Date().toISOString()}:o);
+   saveQuick(list);setAddingTo(null);setNewForm(null);setFormErr(null);setFind('');setQuickMsg('Added '+name+' to the order. On the live version it would go to SOS now. This is the practice copy, so it stays here.');window.scrollTo(0,0);return;}
+  setShop(name);setNewShop(details||null);setMenu(null);setMenuErr('');setQty({});setTyped({});setNote('');setMore(false);setSaveErr('');setSaved(null);setQuickMsg('');pickKind('wholesale');orderId.current=newOrderId();window.scrollTo(0,0);
+  fetch('/api/takeorder?want=prices&shop='+encodeURIComponent(name===NOSHOP?'No shop yet':name)+(details||name===NOSHOP?'&new=1':'')).then(r=>r.json()).then(r=>{if(r.success)setMenu(r.items||[]);else setMenuErr(r.error||'Prices couldn’t be read right now.');}).catch(()=>setMenuErr('Prices couldn’t be read right now.'));}
  // An item with no price anywhere (price null) gets a price typed once here (Dec 24, 2026).
  const typedPrice=s=>{const n=Math.round(Number(typed[s.itemId])*100)/100;return n>0&&n<=500?n:null;};
- const priceOf=s=>s.price==null?typedPrice(s):s.price;
+ const basePrice=s=>kind==='retail'?(RETAIL_PRICE[s.size]??null):s.price;
+ const priceOf=s=>basePrice(s)==null?typedPrice(s):basePrice(s);
+ const noShop=shop===NOSHOP,quickSave=practice&&(noShop||kind==='retail');
  const sizes=(menu||[]).flatMap(f=>f.sizes.map(s=>({...s,flavor:f.flavor})));
  const chosen=sizes.filter(s=>(qty[s.itemId]||0)>0);
  const needPrice=chosen.filter(s=>priceOf(s)==null);
@@ -980,13 +997,26 @@ function TakeOrderView(){
  async function save(){
   if(!chosen.length||saving)return;
   if(needPrice.length){setSaveErr('Type a price for '+needPrice.map(s=>s.flavor===s.label?s.label:s.flavor+' '+s.label).join(', ')+'.');return;}
+  if(quickSave){
+   const o={id:orderId.current.replace(/^SB-(PRACTICE-)?/,'SB-PRACTICE-'),taken:new Date().toISOString().slice(0,16).replace('T',' '),shop:noShop?null:shop,newShop:newShop||null,kind,note,total,
+    lines:chosen.map(s=>({itemId:s.itemId,label:s.flavor+' '+s.label,qty:qty[s.itemId],price:priceOf(s)})),status:noShop?'Needs shop':'Ready to send'};
+   if(!saveQuick([o,...quick])){setSaveErr('This device couldn’t keep the order. Nothing was saved.');return;}
+   setSaved({shop:noShop?'No shop yet':shop,total,quick:true,noShop});setShop(null);setNewShop(null);setFind('');setMenu(null);setQty({});setTyped({});setNote('');orderId.current=newOrderId();window.scrollTo(0,0);return;
+  }
   setSaving(true);setSaveErr('');
-  try{const r=await fetch('/api/takeorder',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id:orderId.current,shop,note,newShop:newShop||undefined,lines:chosen.map(s=>s.price==null?{itemId:s.itemId,qty:qty[s.itemId],price:typedPrice(s)}:{itemId:s.itemId,qty:qty[s.itemId]})})}).then(r=>r.json());
+  try{const r=await fetch('/api/takeorder',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id:orderId.current,shop,note,newShop:newShop||undefined,lines:chosen.map(s=>basePrice(s)==null?{itemId:s.itemId,qty:qty[s.itemId],price:typedPrice(s)}:{itemId:s.itemId,qty:qty[s.itemId]})})}).then(r=>r.json());
    if(r.success){setSaved({shop:r.shop||shop,total:r.total??total,isNew:!!newShop,practice:r.status==='Practice'});setShop(null);setNewShop(null);setFind('');setMenu(null);setQty({});setTyped({});setNote('');orderId.current=newOrderId();loadBook();window.scrollTo(0,0);}
    else setSaveErr(r.error||'The order wasn’t saved. Try again.');}
   catch(e){setSaveErr('The order wasn’t saved. Check the connection and try again.');}
   setSaving(false);
  }
+ const removeQuick=id=>{if(window.confirm('Remove this practice order?'))saveQuick(quick.filter(o=>o.id!==id));};
+ const quickList=practice&&quick.length>0&&<section className="t-card"><div className="t-head"><h3>Kept on this device (practice)</h3></div>
+  <p className="t-muted to-hint">Practice copy only. On the live version these would wait in the Shop Book Orders tab, and none would go to SOS until it has a shop.</p>
+  {[...quick].sort((a,b)=>Number(b.status==='Needs shop')-Number(a.status==='Needs shop')).map(o=><div className="t-order" key={o.id}><div className="t-order-top"><strong>{o.shop||'No shop yet'}</strong><span className={'t-pill'+(o.status==='Needs shop'?' to-bad':'')}>{o.status==='Needs shop'?'Needs shop':'Would go to SOS'}</span></div>
+   <div className="t-muted">{o.kind==='retail'?'Retail':'Wholesale'} · {o.newShop?'New shop · ':''}{takenText(o.taken)} · {money(o.total)} · {o.lines.map(l=>l.qty+' '+l.label).join(' · ')}</div>
+   {o.note&&<div className="t-muted">Note: {o.note}</div>}
+   <div className="to-quick-btns">{o.status==='Needs shop'&&<button className="t-gold" onClick={()=>{setAddingTo(o.id);setQuickMsg('');setShop(null);setFind('');window.scrollTo(0,0);}}>Add shop</button>}<button className="t-link" onClick={()=>removeQuick(o.id)}>Remove</button></div></div>)}</section>;
  const bookList=<section className="t-card"><div className="t-head"><h3>Orders taken here</h3><button className="t-link" onClick={loadBook}>Refresh</button></div>
   {bookErr&&<p className="t-muted">{bookErr}</p>}{!book&&!bookErr&&<p className="t-muted">Loading…</p>}{book&&!book.length&&<p className="t-muted">No orders taken here yet.</p>}
   {book&&book.map(o=><div className="t-order" key={o.id}><div className="t-order-top"><strong>{o.shop}</strong><BookStatus o={o}/></div>
@@ -1004,24 +1034,28 @@ function TakeOrderView(){
     {field('email','Email (optional)',{maxLength:100,type:'email',autoComplete:'email'})}
     {field('phone','Phone (optional)',{maxLength:30,type:'tel',autoComplete:'tel'})}
     {formErr&&<p className="to-msg" role="alert">{formErr.text}{formErr.use&&<> <button className="t-link" onClick={()=>{const u=formErr.use;setNewForm(null);setFormErr(null);pick(u);}}>Use {formErr.use}</button></>}</p>}
-    <button className="t-gold to-next" onClick={formNext}>Next: pick crackers</button></section></div>;
+    <button className="t-gold to-next" onClick={formNext}>{addingTo?'Add this shop to the order':'Next: pick crackers'}</button></section></div>;
  }
  if(!shop){
   const q=find.trim().toLowerCase();
   const list=(shops||[]).filter(x=>!q||x.name.toLowerCase().includes(q)||(x.company||'').toLowerCase().includes(q)||(x.town||'').toLowerCase().includes(q));
-  return <div className="today"><h2 className="t-hello">Take an order</h2>
+  const adding=addingTo&&quick.find(o=>o.id===addingTo);
+  return <div className="today"><h2 className="t-hello">{adding?'Which shop is this order for?':'Take an order'}</h2>
    {testNote}
-   {saved&&<p className="pl-saved">{saved.practice?<>Saved a practice order for {saved.shop} ({money(saved.total)}). It won’t go to SOS.</>:<>Saved the order for {saved.shop} ({money(saved.total)}). {saved.isNew?saved.shop+' is added to SOS when the order is sent. ':''}Its status below changes to In SOS once it’s sent.</>}</p>}
+   {adding&&<p className="pl-saved">{adding.lines.map(l=>l.qty+' '+l.label).join(' · ')} · {money(adding.total)}. Pick the shop below, or add a new one. <button className="t-link" onClick={()=>setAddingTo(null)}>Cancel</button></p>}
+   {quickMsg&&<p className="pl-saved">{quickMsg}</p>}
+   {saved&&saved.quick&&<p className="pl-saved">Saved a practice order{saved.noShop?' with no shop yet':' for '+saved.shop} ({money(saved.total)}). It’s kept on this device below{saved.noShop?' until you add the shop':''}. Nothing went to SOS.</p>}
+   {saved&&!saved.quick&&<p className="pl-saved">{saved.practice?<>Saved a practice order for {saved.shop} ({money(saved.total)}). It won’t go to SOS.</>:<>Saved the order for {saved.shop} ({money(saved.total)}). {saved.isNew?saved.shop+' is added to SOS when the order is sent. ':''}Its status below changes to In SOS once it’s sent.</>}</p>}
    {shopErr?<section className="t-card"><p className="t-muted">{shopErr}</p></section>:!shops?<section className="t-card"><p className="t-muted">Loading your shops…</p></section>:<>
    <input className="t-search" type="search" placeholder="Which shop? Type a name or town" value={find} onChange={e=>setFind(e.target.value)} aria-label="Find a shop or town"/>
-   <button className="t-gold to-newbtn" onClick={startNew}>+ New shop</button>
+   <div className="to-start">{practice&&!adding&&<button className="t-gold to-newbtn" onClick={()=>pick(NOSHOP)}>Start without a shop</button>}<button className="t-gold to-newbtn" onClick={startNew}>+ New shop</button></div>
    <section className="t-card">{!list.length&&<p className="t-muted">No shops match that. <button className="t-link" onClick={startNew}>Add “{find.trim()}” as a new shop</button></p>}{list.slice(0,q?60:25).map(x=><button className="t-shop" key={x.name} onClick={()=>pick(x.name)}><span className="t-shop-name"><strong>{x.name}</strong>{(x.town||x.state||x.company)&&<small>{[x.company,[x.town,x.state].filter(Boolean).join(', ')].filter(Boolean).join(' · ')}</small>}</span><span className="t-side">Last order<br/>{shortDate(x.last)}</span></button>)}
    {!q&&list.length>25&&<p className="t-muted">Type to find the other {list.length-25} shops.</p>}</section></>}
-   {bookList}</div>;
+   {!adding&&quickList}{!adding&&bookList}</div>;
  }
  const rows=f=><div className="to-flavor" key={f.flavor}><strong className="to-name">{f.flavor}</strong><div className="to-sizes">{f.sizes.map(s=>{const n=qty[s.itemId]||0,bag=s.size==='bag',step=bag&&unit==='cases'?CASE:1;return <div className={'to-size'+(n?' to-on':'')} key={s.itemId}>
-  <span className="to-size-top">{bag?'Bags':s.label}<small>{s.price==null?'No price yet':priceText(s.price)+(bag?' a bag':' each')}</small></span>
-  {s.price==null&&<label className="to-typed">Price each $<input inputMode="decimal" value={typed[s.itemId]||''} placeholder="0.00" onChange={e=>{const v=e.target.value.replace(/[^0-9.]/g,'').slice(0,7);setTyped(t=>({...t,[s.itemId]:v}));}} aria-label={'Price each for '+f.flavor+' '+s.label}/></label>}
+  <span className="to-size-top">{bag?'Bags':s.label}<small>{basePrice(s)==null?(kind==='retail'?'No retail price yet':'No price yet'):priceText(basePrice(s))+(bag?' a bag':' each')}</small></span>
+  {basePrice(s)==null&&<label className="to-typed">Price each $<input inputMode="decimal" value={typed[s.itemId]||''} placeholder="0.00" onChange={e=>{const v=e.target.value.replace(/[^0-9.]/g,'').slice(0,7);setTyped(t=>({...t,[s.itemId]:v}));}} aria-label={'Price each for '+f.flavor+' '+s.label}/></label>}
   <span className="to-step"><button type="button" onClick={()=>bump(s,-step)} aria-label={'Fewer '+f.flavor+' '+s.label} disabled={!n}>−</button>
   <input inputMode="numeric" pattern="[0-9]*" value={n||''} placeholder="0" onChange={e=>type(s,e.target.value.replace(/[^0-9]/g,''))} aria-label={f.flavor+' '+s.label+' quantity'}/>
   <button type="button" onClick={()=>bump(s,step)} aria-label={'More '+f.flavor+' '+s.label}>+</button></span>
@@ -1029,19 +1063,20 @@ function TakeOrderView(){
  const main=(menu||[]).filter(f=>ORDER_MAIN.includes(f.flavor)),others=(menu||[]).filter(f=>!ORDER_MAIN.includes(f.flavor));
  const otherOn=others.some(f=>f.sizes.some(s=>(qty[s.itemId]||0)>0));
  return <div className="today to-page">
-  <button className="t-back" onClick={()=>{if(!chosen.length||window.confirm('Leave this order without saving it?')){setShop(null);setNewShop(null);}}}>‹ Pick another shop</button>
-  <h2 className="t-hello">{shop}</h2>{newShop&&<p className="to-sub">New shop · {nsAddress(newShop)}</p>}{testNote}
+  <button className="t-back" onClick={()=>{if(!chosen.length||window.confirm('Leave this order without saving it?')){setShop(null);setNewShop(null);}}}>{noShop?'‹ Back':'‹ Pick another shop'}</button>
+  <h2 className="t-hello">{noShop?'No shop yet':shop}</h2>{noShop&&<p className="to-sub">Add the crackers now. You can add the shop after you save.</p>}{newShop&&<p className="to-sub">New shop · {nsAddress(newShop)}</p>}{testNote}
   {menuErr&&<section className="t-card"><p className="t-muted">{menuErr}</p></section>}
   {!menu&&!menuErr&&<section className="t-card"><p className="t-muted">Loading prices…</p></section>}
   {menu&&<>
+   {practice&&<ViewSwitch label="Prices" value={kind} onPick={pickKind} options={[['wholesale','Wholesale'],['retail','Retail']]}/>}
    <ViewSwitch label="Count bags by" value={unit} onPick={setUnit} options={[['cases','Cases of 6'],['bags','Single bags']]}/>
    <section className="t-card"><p className="t-muted to-hint">{unit==='cases'?'Bags go up a case (6) at a time.':'Bags go up one at a time.'} The box always shows bags. Tap the number to type any amount.</p>{main.map(rows)}
     {others.length>0&&(more||otherOn?others.map(rows):<button className="t-link" onClick={()=>setMore(true)}>More flavors ({others.length})</button>)}</section>
    <section className="t-card"><label className="pl-label">Note for this order (optional)<textarea className="to-note" rows="2" maxLength="300" value={note} onChange={e=>setNote(e.target.value)} placeholder="Delivery day, who to ask for…"/></label>
-    <p className="t-muted to-hint">{newShop?'This is a new shop, so prices are your wholesale list. It’s added to SOS along with this order.':'Prices are what this shop paid in SOS last time, or your wholesale list if they haven’t bought that size before. For items like S’mores or shortbread it’s what another shop paid last; if no shop has bought it yet, you type the price once.'}</p></section>
+    <p className="t-muted to-hint">{kind==='retail'?'Retail prices: $7.00 a bag and $19.95 for 15 oz. Other sizes have no retail price yet, so you type it.':noShop?'No shop yet, so prices are your wholesale list.':newShop?'This is a new shop, so prices are your wholesale list. It’s added to SOS along with this order.':'Prices are what this shop paid in SOS last time, or your wholesale list if they haven’t bought that size before. For items like S’mores or shortbread it’s what another shop paid last; if no shop has bought it yet, you type the price once.'}</p></section>
    <div className="to-bar">{saveErr&&<p className="pl-note pl-note-dark" role="alert">{saveErr}</p>}
     <div className="to-bar-row"><span><strong>{chosen.length?money(total):'Nothing added yet'}</strong>{chosen.length>0&&<small>{chosen.reduce((t,s)=>t+qty[s.itemId],0)} items</small>}</span>
-    <button className="t-gold" disabled={!chosen.length||saving} onClick={save}>{saving?'Saving…':'Save order'}</button></div></div>
+    <button className="t-gold" disabled={!chosen.length||saving} onClick={save}>{saving?'Saving…':quickSave?(noShop?'Save, add shop later':'Save practice order'):'Save order'}</button></div></div>
   </>}
  </div>;
 }
@@ -1416,7 +1451,7 @@ function Dashboard({workspace,onKitchen,onHelper}){
  const showList=area==='orders'&&orderView==='list';
  useEffect(()=>{if(!showList||orders)return;loadOrders().then(r=>{setOrders(r.orders);setFromSos(!!r.fromSos);const when=r.fromSos?syncedAt(r.synced):'';setOrderNote(r.fromSos?('Open or closed comes from SOS'+(when?', last updated '+when+'.':'.')):'Open or closed couldn’t be read from SOS just now, so these may be out of date.');}).catch(()=>setOrderError('Orders could not be loaded. No example orders are displayed.'));},[showList,orders]);
  // Links from Today still use the old names: 'planning' opens the Bake calendar, 'orders' the order list.
- function go(key){if(key==='planning'){setArea('bake');setBakeView('when');}else if(key==='orders'){setArea('orders');setOrderView('list');}else if(key==='fill'){setArea('orders');setOrderView('list');}else if(key==='plan'){setArea('bake');setBakeView('what');}else if(key==='supplies'){setArea('kitchen');setKitchenView('supplies');setOrderOpen(n=>n+1);}else if(key==='projects'){setArea('projects');setProjTab('projects');}else setArea(key);setMore(false);window.scrollTo(0,0);}
+ function go(key){if(key==='planning'){setArea('bake');setBakeView('when');}else if(key==='orders'){setArea('orders');setOrderView('list');}else if(key==='fill'){setArea('orders');setOrderView('list');}else if(key==='take'){setArea('orders');setOrderView('take');}else if(key==='plan'){setArea('bake');setBakeView('what');}else if(key==='supplies'){setArea('kitchen');setKitchenView('supplies');setOrderOpen(n=>n+1);}else if(key==='projects'){setArea('projects');setProjTab('projects');}else setArea(key);setMore(false);window.scrollTo(0,0);}
  return <div className="content today-mode"><div className="form-hdr"><h2>Your bake overview</h2><p>See what is needed, then record what you actually made.</p></div><nav className="nav" aria-label="Shop Book areas">{AREAS.map(([key,label])=><button key={key} className={'nav-btn '+(area===key?'active':'')} aria-current={area===key?'page':undefined} onClick={()=>go(key)}>{label}</button>)}</nav>
  {/* On a phone (under 700 px wide) the areas sit along the bottom; Kitchen and Projects are under More. */}
  {more&&<div className="phone-more" role="menu">{[['kitchen','Kitchen'],['projects','Projects']].map(([key,label])=><button key={key} role="menuitem" className={area===key?'on':''} onClick={()=>go(key)}>{label}</button>)}</div>}
@@ -1826,6 +1861,8 @@ body .ab-lbl{font-size:14px}body .chip-lbl{color:var(--tx)}
 .to-note{width:100%;font:inherit;font-size:16px;padding:10px;border-radius:8px;border:1px solid rgba(0,0,0,0.2);font-weight:400}
 .to-page{padding-bottom:110px}
 .to-bar{position:sticky;bottom:0;background:#262626;color:#fff;border-radius:12px;padding:12px 14px;display:grid;gap:8px;box-shadow:0 -4px 18px rgba(0,0,0,0.25);z-index:20}
+.to-start{display:flex;flex-wrap:wrap;gap:8px}
+.to-quick-btns{display:flex;gap:12px;align-items:center;margin-top:8px}
 .to-bar-row{display:flex;justify-content:space-between;align-items:center;gap:12px}
 .to-bar-row span{display:flex;flex-direction:column;font-size:18px}
 .to-bar-row small{color:#cfcfc8;font-size:13px}
