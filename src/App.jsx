@@ -786,7 +786,7 @@ function ShopsView(){
  if(state!=='ok')return <div className="today"><h2 className="t-hello">Shops</h2><section className="t-card"><p className="t-muted">{state==='notset'?"Shops isn't set up yet.":"Your shops couldn't be read right now. Try again in a minute."}</p></section></div>;
  const shop=open&&shops.find(x=>x.name===open);
  const detail=shop&&<div className="today">
- {!wide&&<button className="t-back" onClick={()=>setOpen(null)}>‹ Back to Shops</button>}
+ <button className="t-back" onClick={()=>setOpen(null)}>{wide?'‹ Back to all shops':'‹ Back to Shops'}</button>
  <h2 className="t-hello">{shop.name}</h2>
  {(shop.town||shop.state)&&<p className="t-where">{[shop.town,shop.state].filter(Boolean).join(', ')}</p>}
  <section className="t-card"><div className="t-facts"><div><span>First order</span><strong>{shortDate(shop.firstOrder)}</strong></div><div><span>Last order</span><strong>{shortDate(shop.lastOrder)}</strong></div><div><span>Orders</span><strong>{shop.orderCount}</strong></div><div><span>Total spent</span><strong>{money(shop.totalSpent)}</strong></div></div>
@@ -801,7 +801,7 @@ function ShopsView(){
  const list=q?shops.filter(x=>x.name.toLowerCase().includes(q)||(x.town||'').toLowerCase().includes(q)):shops;
  const openShop=n=>{setOpen(n);if(!wide)window.scrollTo(0,0);};
  const todayKey=nyKey(new Date()),marked=new Set(fu.state==='ok'?fu.list.map(f=>fuKey(f.shop)):[]);
- const split=el=>wide?<div className="sh-split"><div className="sh-list">{el}</div><div className="sh-detail">{detail||<div className="today"><section className="t-card t-empty"><p className="t-muted">Tap a shop to see its full details here.</p></section></div>}</div></div>:el;
+ const split=el=>wide&&detail?<div className="sh-split"><div className="sh-list">{el}</div><div className="sh-detail">{detail||<div className="today"><section className="t-card t-empty"><p className="t-muted">Tap a shop to see its full details here.</p></section></div>}</div></div>:el;
  const sw=<ViewSwitch label="Shops view" value={tab} onPick={setTab} options={[['shops','Shops'],['reorder','Reorder'],['prospects','Prospects']]}/>;
  if(tab==='reorder')return split(<div className="today"><h2 className="t-hello">Shops</h2>{sw}<ReorderView shops={shops} onOpen={openShop}/></div>);
  if(tab==='prospects')return split(<div className="today"><h2 className="t-hello">Shops</h2>{sw}<ProspectsView shops={shops} onOpen={openShop}/></div>);
@@ -1354,6 +1354,8 @@ function fillLine(orders,stock,front,aside){
   return {...o,state,short,skip,up:upSet.has(o.number)};});
  return {rows,aside:aside.filter(a=>byNo[a.n]).map(a=>({...byNo[a.n],days:fillDays(a.at)}))};
 }
+// Dec 30: the cards are shown in groups by status; inside each group they keep their place in the line.
+const FILL_GROUPS=['ready','partly','bake','unchecked','unread'];
 const FILL_WORDS={ready:'Ready to ship',partly:'Partly covered',bake:'Waits on a bake',unchecked:'Not checked',unread:"Couldn't read this order"};
 function FillView({orders,fromSos}){
  const [data,setData]=useState(null),[state,setState]=useState('loading'),[pick,setPick]=useState(readFill),[showAside,setShowAside]=useState(false),[openNo,setOpenNo]=useState(null);
@@ -1380,16 +1382,15 @@ function FillView({orders,fromSos}){
  {!data.example&&data.stockSynced&&<p className="t-muted">Stock last copied from SOS {when(data.stockSynced)}. A bake or shipment since then shows after the next copy.</p>}
  {pick.front.length>0&&<div className="t-fu-btns"><button className="t-plain" onClick={()=>change({...pick,front:[]})}>Back to oldest first</button></div>}
  </section>
- <div className="pc-list fill-cards">{rows.map((o,i)=>{const open=openNo===o.number,ls=o.lines.map(l=>{const st=data.stock[l.itemId],label=(st&&st.label)||l.item,bag=/\bbag$/i.test(label)&&!fillUnchecked(st);return {label,qty:Number(l.qty)||0,bag};});
+ {FILL_GROUPS.map(g=>{const grp=rows.map((o,i)=>({o,i})).filter(x=>x.o.state===g);if(!grp.length)return null;return <div key={g}><h4 className="fill-group">{FILL_WORDS[g]} ({grp.length})</h4><div className="pc-list fill-cards">{grp.map(({o,i})=>{const open=openNo===o.number,ls=o.lines.map(l=>{const st=data.stock[l.itemId],label=(st&&st.label)||l.item,bag=/\bbag$/i.test(label)&&!fillUnchecked(st);return {label,qty:Number(l.qty)||0,bag};});
   const total=ls.reduce((t,l)=>t+l.qty,0),cases=ls.reduce((t,l)=>t+(l.bag?Math.floor(l.qty/CASE):0),0),rest=total-cases*CASE,allBags=ls.every(l=>l.bag),unit=allBags?'bags':'items';
   const toShip=cases?cases+' '+plural(cases,'case','cases')+(rest?' + '+rest+' '+(allBags?plural(rest,'bag','bags'):plural(rest,'item','items')):'')+' ('+total+' '+unit+')':total+' '+(allBags?plural(total,'bag','bags'):plural(total,'item','items'));
   return <article className={'pc-line fill-card'+(open?' pc-open fill-wide':'')} key={o.number}>
-  <button type="button" className="pc-head" aria-expanded={open} onClick={()=>setOpenNo(n=>n===o.number?null:o.number)}><span className="fill-top"><span className="fill-pos">{i+1}</span><span className="t-shop-name"><strong>{o.shop||o.number}</strong><small>{o.number} · ordered {shortDate(o.date.slice(0,10))}{o.up?' · moved up':''}</small></span><span className={'fill-tag fill-'+o.state}>{FILL_WORDS[o.state]}</span></span><span className="fill-ship">To ship: <b>{toShip}</b><span className="pc-chev" aria-hidden="true">{open?'▴':'▾'}</span></span></button>
-  {o.short.length>0&&<p className="t-muted fill-short">Short: {o.short.map(x=>`${x.need} of ${x.of} ${x.label}`).join(', ')}</p>}
-  {open&&<div className="pc-more"><div className="fill-lines">{ls.map((l,k)=><p key={k}><span>{l.label}</span><b>{l.bag?bagsText(l.qty):l.qty}</b></p>)}</div>
+  <button type="button" className="pc-head" aria-expanded={open} onClick={()=>setOpenNo(n=>n===o.number?null:o.number)}><span className="fill-top"><span className="fill-pos">{i+1}</span><span className="t-shop-name"><strong>{o.shop||o.number}</strong><small>{o.number} · ordered {shortDate(o.date.slice(0,10))}{o.up?' · moved up':''}</small></span><span className={'fill-tag fill-'+o.state}>{FILL_WORDS[o.state]}</span></span><span className="fill-ship">To ship: <b>{toShip}</b>{o.short.length>0&&<span className="fill-shortn">· short on {o.short.length} {plural(o.short.length,'item','items')}</span>}<span className="pc-chev" aria-hidden="true">{open?'▴':'▾'}</span></span></button>
+  {open&&<div className="pc-more">{o.short.length>0&&<p className="t-muted">Short: {o.short.map(x=>`${x.need} of ${x.of} ${x.label}`).join(', ')}</p>}<div className="fill-lines">{ls.map((l,k)=><p key={k}><span>{l.label}</span><b>{l.bag?bagsText(l.qty):l.qty}</b></p>)}</div>
   {o.skip.length>0&&<p className="t-muted">Not checked: {o.skip.join(', ')}</p>}
   <div className="t-fu-btns">{o.up?<button className="t-plain" onClick={()=>moveBack(o.number)}>Back to its place</button>:<button className="t-plain" onClick={()=>moveUp(o.number)}>Move up</button>}<button className="t-plain" onClick={()=>setAside(o.number)}>Set aside</button></div></div>}
- </article>;})}</div>
+ </article>;})}</div></div>;})}
  <section className="t-card"> {!rows.length&&<p className="t-muted">No open orders in the line.</p>}
  {aside.length>0&&<><p className="t-sub">Set aside ({aside.length}){oldAside>0&&<span className="fill-tag fill-partly fill-inline">{oldAside} over 10 days</span>}</p>{showAside||oldAside>0?aside.map(o=><div className="fill-row" key={o.number}><div className="fill-top"><span className="t-shop-name"><strong>{o.shop||o.number}</strong><small>{o.number} · ordered {shortDate(o.date.slice(0,10))}</small></span><span className={'fill-tag '+(o.days>=FILL_OLD_DAYS?'fill-partly':'fill-unchecked')}>{o.days>=FILL_OLD_DAYS?`Set aside ${o.days} days, check on it`:o.days===0?'Set aside today':`Set aside ${o.days} ${o.days===1?'day':'days'}`}</span><button className="t-plain" onClick={()=>putBack(o.number)}>Put back</button></div></div>):<button className="t-link" onClick={()=>setShowAside(true)}>Show set aside orders ›</button>}</>}
  </section>
@@ -1939,6 +1940,10 @@ button.t-row.t-tap:last-of-type{border-bottom:0}
 .fill-ship{display:flex;align-items:center;gap:6px;font-size:14px;color:#4a4a44;padding-left:32px}
 .fill-ship b{color:#262626}
 .fill-wide{grid-column:1/-1}
+.fill-group{color:#fff;font-size:16px;font-weight:800;margin:14px 0 6px}
+.fill-cards{align-items:stretch!important}
+.fill-shortn{color:#854F0B;font-weight:700}
+@media(min-width:900px){.sh-cards{grid-template-columns:repeat(2,minmax(0,1fr))}.sh-list .sh-cards{grid-template-columns:minmax(0,1fr)}}
 .fill-lines p{display:flex;justify-content:space-between;gap:12px;margin:0;padding:4px 0;border-bottom:1px solid rgba(0,0,0,0.06);font-size:14px}
 .phone-nav,.phone-more{display:none}
 @media(max-width:699px){
