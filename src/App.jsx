@@ -951,7 +951,7 @@ function BookStatus({o}){
  if(o.status==='Cancelled')return <span className="t-pill">Removed</span>;
  return <span className="t-pill">Waiting to go to SOS</span>;
 }
-const NS_BLANK={name:'',street:'',town:'',state:'NH',zip:'',email:'',phone:''};
+const NS_BLANK={name:'',contact:'',street:'',town:'',state:'NH',zip:'',email:'',phone:'',website:''};
 const shopKey=s=>String(s||'').toLowerCase().replace(/&/g,' and ').replace(/[^a-z0-9]+/g,' ').trim();
 const nsAddress=n=>[n.street,n.town,(n.state+' '+n.zip).trim()].filter(Boolean).join(', ');
 function TakeOrderView(){
@@ -998,6 +998,7 @@ function TakeOrderView(){
   if(same)return setFormErr({text:same.name+' is already in your list.',use:same.name});
   if(!f.street||!f.town||!f.state||!f.zip)return setFormErr({text:'Fill in the street, town, state and ZIP.'});
   if(f.email&&!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(f.email))return setFormErr({text:'That email address doesn’t look right.'});
+  if(f.website&&!/^(https?:\/\/)?[^\s\/]+\.[^\s]+$/i.test(f.website))return setFormErr({text:'That website doesn’t look right.'});
   setNewForm(null);setFormErr(null);pick(f.name,f);
  }
  async function save(){
@@ -1029,10 +1030,12 @@ function TakeOrderView(){
    <h2 className="t-hello">New shop</h2>{testNote}
    <section className="t-card to-form"><p className="t-muted to-hint">For a shop that isn’t in SOS yet. It’s added to SOS along with its first order.</p>
     {field('name','Shop name',{maxLength:80,autoComplete:'organization'})}
+    {field('contact','Contact name (optional)',{maxLength:80,autoComplete:'name'})}
     {field('street','Street address',{maxLength:100,autoComplete:'street-address'})}
     <div className="to-row3">{field('town','Town',{maxLength:60,autoComplete:'address-level2'})}{field('state','State',{maxLength:30,autoComplete:'address-level1'})}{field('zip','ZIP',{maxLength:12,inputMode:'numeric',autoComplete:'postal-code'})}</div>
     {field('email','Email (optional)',{maxLength:100,type:'email',autoComplete:'email'})}
     {field('phone','Phone (optional)',{maxLength:30,type:'tel',autoComplete:'tel'})}
+    {field('website','Website (optional)',{maxLength:150,type:'url',inputMode:'url',autoComplete:'url',placeholder:'example.com'})}
     {formErr&&<p className="to-msg" role="alert">{formErr.text}{formErr.use&&<> <button className="t-link" onClick={()=>{const u=formErr.use;setNewForm(null);setFormErr(null);pick(u);}}>Use {formErr.use}</button></>}</p>}
     <button className="t-gold to-next" onClick={formNext}>{addingTo?'Add this shop to the order':'Next: pick crackers'}</button></section></div>;
  }

@@ -25,9 +25,11 @@ function cleanNewShop(n) {
   if (n === undefined || n === null) return null;
   if (typeof n !== "object") return false;
   const o = { name: oneLine(n.name, 80), street: oneLine(n.street, 100), town: oneLine(n.town, 60), state: oneLine(n.state, 30),
-    zip: oneLine(n.zip, 12), email: oneLine(n.email, 100), phone: oneLine(n.phone, 30) };
+    zip: oneLine(n.zip, 12), email: oneLine(n.email, 100), phone: oneLine(n.phone, 30),
+    contact: oneLine(n.contact, 80), website: oneLine(n.website, 150) };
   if (o.name.length < 2 || !o.street || !o.town || !o.state || !o.zip) return false;
   if (o.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(o.email)) return false;
+  if (o.website && !/^(https?:\/\/)?[^\s\/]+\.[^\s]+$/i.test(o.website)) return false;
   return o;
 }
 
