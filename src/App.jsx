@@ -642,7 +642,7 @@ function TodayView({workspace,onKitchen,onView}){
  const lastStatus=s=>s==='POSTED'?'Reached SOS':s==='ATTENTION'?'Needs attention':s==='LEGACY'?'Earlier bake':'Waiting for SOS';
  return <div className="today">
  <h2 className="t-hello">{greeting()}</h2>
- <div className="t-record"><button className="t-gold" onClick={onKitchen}>Record a completed bake</button>{last&&<div className="t-last"><span>Last bake: {lastNames}{lastBags>0?', '+displayNumber(lastBags)+' bags':''}</span><span className={'t-pill'+(last.status==='POSTED'?' t-ok':'')}>{lastStatus(last.status)}</span></div>}</div>
+ <div className="t-record"><button className="t-gold" onClick={onKitchen}>Record a completed bake</button>{PRACTICE_HOST()&&<button className="t-gold" onClick={()=>{QUICK_START=true;onView('take');}}>Quick order</button>}{last&&<div className="t-last"><span>Last bake: {lastNames}{lastBags>0?', '+displayNumber(lastBags)+' bags':''}</span><span className={'t-pill'+(last.status==='POSTED'?' t-ok':'')}>{lastStatus(last.status)}</span></div>}</div>
  <div className="t-pair t-top">
  <BakeWeek onView={onView} workspace={workspace}/>
  <ProjectGlance onView={onView}/>
@@ -942,6 +942,8 @@ const RETAIL_PRICE={bag:7.00,s15:19.95}; // Kevin's retail list (Hjarni 70930, N
 const QUICK_KEY='sb-quick-orders-practice';
 function readQuick(){try{const v=JSON.parse(localStorage.getItem(QUICK_KEY)||'[]');return Array.isArray(v)?v:[];}catch(e){return [];}}
 function writeQuick(list){try{localStorage.setItem(QUICK_KEY,JSON.stringify(list));return true;}catch(e){return false;}}
+let QUICK_START=false; // set by Today's Quick order button: Take an order opens with no shop
+const PRACTICE_HOST=()=>{try{return location.hostname!=='jacks-crackers-dashboard.vercel.app';}catch(e){return false;}};
 function quickNeedShopCount(){return readQuick().filter(o=>o.status==='Needs shop').length;}
 function BookStatus({o}){
  if(o.status==='Practice')return <span className="t-pill">Practice</span>;
@@ -967,6 +969,7 @@ function TakeOrderView(){
  const pickKind=k=>{setKind(k);setUnit(k==='retail'?'bags':'cases');};
  const saveQuick=list=>{setQuick(list);return writeQuick(list);};
  const loadBook=useCallback(()=>{fetch('/api/takeorder?want=list').then(r=>r.json()).then(r=>{if(r.success){setPractice(!!r.practice);setBook((r.orders||[]).filter(o=>r.practice||o.status!=='Practice'));setBookErr('');}else setBookErr(r.notSetUp?'':'Saved orders couldn’t be read right now.');}).catch(()=>setBookErr('Saved orders couldn’t be read right now.'));},[]);
+ useEffect(()=>{if(QUICK_START){QUICK_START=false;pick(NOSHOP);}},[]);
  useEffect(()=>{fetch('/api/takeorder?want=shops').then(r=>r.json()).then(r=>{if(r.success)setShops(r.shops||[]);else setShopErr(r.notSetUp?'Take an order isn’t set up yet.':'Your shops couldn’t be read right now. Try again in a minute.');}).catch(()=>setShopErr('Your shops couldn’t be read right now. Try again in a minute.'));loadBook();},[loadBook]);
  function pick(name,details){
   if(addingTo){const list=quick.map(o=>o.id===addingTo?{...o,shop:name,newShop:details||null,status:'Ready to send',updated:new Date().toISOString()}:o);
@@ -1011,7 +1014,7 @@ function TakeOrderView(){
   setSaving(false);
  }
  const removeQuick=id=>{if(window.confirm('Remove this practice order?'))saveQuick(quick.filter(o=>o.id!==id));};
- const quickList=practice&&quick.length>0&&<section className="t-card"><div className="t-head"><h3>Kept on this device (practice)</h3></div>
+ const quickList=practice&&quick.length>0&&<section className="t-card" id="to-kept"><div className="t-head"><h3>Kept on this device (practice)</h3></div>
   <p className="t-muted to-hint">Practice copy only. On the live version these would wait in the Shop Book Orders tab, and none would go to SOS until it has a shop.</p>
   {[...quick].sort((a,b)=>Number(b.status==='Needs shop')-Number(a.status==='Needs shop')).map(o=><div className="t-order" key={o.id}><div className="t-order-top"><strong>{o.shop||'No shop yet'}</strong><span className={'t-pill'+(o.status==='Needs shop'?' to-bad':'')}>{o.status==='Needs shop'?'Needs shop':'Would go to SOS'}</span></div>
    <div className="t-muted">{o.kind==='retail'?'Retail':'Wholesale'} · {o.newShop?'New shop · ':''}{takenText(o.taken)} · {money(o.total)} · {o.lines.map(l=>l.qty+' '+l.label).join(' · ')}</div>
@@ -1048,7 +1051,7 @@ function TakeOrderView(){
    {saved&&!saved.quick&&<p className="pl-saved">{saved.practice?<>Saved a practice order for {saved.shop} ({money(saved.total)}). It won’t go to SOS.</>:<>Saved the order for {saved.shop} ({money(saved.total)}). {saved.isNew?saved.shop+' is added to SOS when the order is sent. ':''}Its status below changes to In SOS once it’s sent.</>}</p>}
    {shopErr?<section className="t-card"><p className="t-muted">{shopErr}</p></section>:!shops?<section className="t-card"><p className="t-muted">Loading your shops…</p></section>:<>
    <input className="t-search" type="search" placeholder="Which shop? Type a name or town" value={find} onChange={e=>setFind(e.target.value)} aria-label="Find a shop or town"/>
-   <div className="to-start">{practice&&!adding&&<button className="t-gold to-newbtn" onClick={()=>pick(NOSHOP)}>Start without a shop</button>}<button className="t-gold to-newbtn" onClick={startNew}>+ New shop</button></div>
+   <div className="to-start">{practice&&!adding&&<button className="t-gold to-newbtn" onClick={()=>pick(NOSHOP)}>Start without a shop</button>}<button className="t-gold to-newbtn" onClick={startNew}>+ New shop</button>{practice&&!adding&&(()=>{const n=quick.filter(o=>o.status==='Needs shop').length;return <button className="t-gold to-newbtn" disabled={!quick.length} onClick={()=>{const el=document.getElementById('to-kept');if(el)el.scrollIntoView({behavior:'smooth',block:'start'});}}>{n?n+(n===1?' order needs':' orders need')+' a shop':'Saved orders'}</button>;})()}</div>
    <section className="t-card">{!list.length&&<p className="t-muted">No shops match that. <button className="t-link" onClick={startNew}>Add “{find.trim()}” as a new shop</button></p>}{list.slice(0,q?60:25).map(x=><button className="t-shop" key={x.name} onClick={()=>pick(x.name)}><span className="t-shop-name"><strong>{x.name}</strong>{(x.town||x.state||x.company)&&<small>{[x.company,[x.town,x.state].filter(Boolean).join(', ')].filter(Boolean).join(' · ')}</small>}</span><span className="t-side">Last order<br/>{shortDate(x.last)}</span></button>)}
    {!q&&list.length>25&&<p className="t-muted">Type to find the other {list.length-25} shops.</p>}</section></>}
    {!adding&&quickList}{!adding&&bookList}</div>;
@@ -1862,6 +1865,7 @@ body .ab-lbl{font-size:14px}body .chip-lbl{color:var(--tx)}
 .to-page{padding-bottom:110px}
 .to-bar{position:sticky;bottom:0;background:#262626;color:#fff;border-radius:12px;padding:12px 14px;display:grid;gap:8px;box-shadow:0 -4px 18px rgba(0,0,0,0.25);z-index:20}
 .to-start{display:flex;flex-wrap:wrap;gap:8px}
+.to-start .t-gold:disabled{opacity:0.45}
 .to-quick-btns{display:flex;gap:12px;align-items:center;margin-top:8px}
 .to-bar-row{display:flex;justify-content:space-between;align-items:center;gap:12px}
 .to-bar-row span{display:flex;flex-direction:column;font-size:18px}
