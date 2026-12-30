@@ -8,6 +8,9 @@
 // Dec 24, 2026: the app asks the helper for every SOS product (all=1), so S'Mores, shortbread and any new or
 // returning item show up with no code change. An item with no price anywhere gets a price typed once by
 // Kevin; the helper only takes a typed price for an item it has no price for. An older helper ignores all=1.
+// Dec 30, 2026 (Quick order, helper version 22): the shop may be left out, and the order then waits in the tab marked
+// "Needs shop" until a shop is added (action addShop), so it never goes to SOS without one. kind "retail" uses
+// Kevin's retail prices. action cancel marks a Needs shop order Cancelled (it is never erased).
 
 async function askHelper(address, params) {
   const reply = await fetch(`${address}?${new URLSearchParams(params)}`, { redirect: "follow" });
@@ -35,6 +38,28 @@ export default async function handler(req, res) {
 
   if (req.method === "POST") {
     const body = req.body || {};
+    if (body.action === "addShop" || body.action === "cancel") {
+      const sid = String(body.id || "");
+      if (!/^SB-[A-Za-z0-9-]{6,40}$/.test(sid)) return res.status(400).json({ success: false, error: "That order couldn't be found. Nothing changed." });
+      try {
+        let ask;
+        if (body.action === "cancel") ask = { want: "cancelOrder", id: sid };
+        else {
+          const s2 = typeof body.shop === "string" ? body.shop.trim() : "";
+          const ns2 = cleanNewShop(body.newShop);
+          if (!s2 || s2.length > 120 || ns2 === false || (ns2 && ns2.name !== oneLine(s2, 80))) {
+            return res.status(400).json({ success: false, error: "Pick a shop, or give a new shop its name and full address. Nothing changed." });
+          }
+          ask = { want: "addShop", id: sid, shop: s2 };
+          if (ns2) ask.newShop = JSON.stringify(ns2);
+        }
+        const out = await askHelper(helper, ask);
+        return res.status(200).json(out && out.success ? out : { success: false, error: (out && out.error) || "Nothing changed." });
+      } catch (e) {
+        console.error("Take an order change failed:", e && e.message);
+        return res.status(200).json({ success: false, error: "The order sheet couldn't be reached. Nothing changed." });
+      }
+    }
     const shop = typeof body.shop === "string" ? body.shop.trim() : "";
     const note = typeof body.note === "string" ? body.note.trim().slice(0, 300) : "";
     const lines = Array.isArray(body.lines) ? body.lines : [];
@@ -44,16 +69,17 @@ export default async function handler(req, res) {
       return line;
     }).filter((l) => Number.isInteger(l.itemId) && l.itemId > 0 && Number.isInteger(l.qty) && l.qty > 0 && l.qty <= 5000
       && (l.price === undefined || (l.price > 0 && l.price <= 500)));
-    if (!ID.test(String(body.id || "")) || !shop || shop.length > 120 || !clean.length || clean.length !== lines.length || clean.length > 60) {
+    const kind = body.kind === "retail" ? "retail" : "wholesale";
+    if (!ID.test(String(body.id || "")) || shop.length > 120 || !clean.length || clean.length !== lines.length || clean.length > 60) {
       return res.status(400).json({ success: false, error: "That order can't be saved. Check the quantities and try again." });
     }
     const newShop = cleanNewShop(body.newShop);
-    if (newShop === false || (newShop && newShop.name !== oneLine(shop, 80))) {
+    if (newShop === false || (newShop && newShop.name !== oneLine(shop, 80)) || (newShop && !shop)) {
       return res.status(400).json({ success: false, error: "The new shop needs its name and full address. Nothing was saved." });
     }
     const id = PRACTICE ? String(body.id).replace(/^SB-(PRACTICE-)?/, "SB-PRACTICE-") : String(body.id);
     try {
-      const ask = { want: "addOrder", id, shop, note, lines: JSON.stringify(clean), all: "1" };
+      const ask = { want: "addOrder", id, shop, note, lines: JSON.stringify(clean), all: "1", kind };
       if (newShop) ask.newShop = JSON.stringify(newShop);
       const out = await askHelper(helper, ask);
       return res.status(200).json(out && out.success ? out : { success: false, error: (out && out.error) || "The order wasn't saved." });
