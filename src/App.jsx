@@ -27,6 +27,12 @@ function mergeReceipts(server,local){
   return [...rows.values()].sort((a,b)=>String(b.timestamp||'').localeCompare(String(a.timestamp||''))).slice(0,20);
 }
 
+// Peerybingle look (Dec 30, 2026): a card shows its key numbers as small labeled tiles.
+const Tiles=({items})=><span className="sc-tiles">{items.map(([label,value,cls])=><span className={'sc-tile'+(cls?' '+cls:'')+(typeof value==='number'&&value<0?' sc-neg':'')} key={label}><small>{label}</small><b>{displayNumber(value)}</b></span>)}</span>;
+// Only 4.5 oz bags are sold in cases of six (Kevin, Dec 30). Quantities stay a count of bags; this only words them.
+const CASE=6;
+const plural=(n,one,many)=>n===1?one:many;
+function bagsText(n){n=Number(n)||0;const c=Math.floor(n/CASE),loose=n-c*CASE;if(!c)return n+' '+plural(n,'bag','bags');return c+' '+plural(c,'case','cases')+(loose?' + '+loose+' '+plural(loose,'bag','bags'):'')+' ('+n+' bags)';}
 const displayNumber=v=>typeof v==='number'&&Number.isFinite(v)?new Intl.NumberFormat('en-US',{maximumFractionDigits:1}).format(v):v===0?'0':v?String(v):'—';
 const when=value=>{const d=new Date(value);return value&&!isNaN(d)?d.toLocaleString('en-US',{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'}):'Not available';};
 function useWorkspace(apiCall){
@@ -313,7 +319,7 @@ function PlanEditor({workspace,extras=[]}){
  const ordered=[...data.plan].map((r,i)=>({r,i})).sort((a,b)=>(Number(needs(b.r))-Number(needs(a.r)))||(needs(a.r)&&needs(b.r)?b.r.needed-a.r.needed:a.i-b.i)).map(x=>x.r);
  const extraOrdered=[...extras].sort((a,b)=>(Number((b.stillToBake||0)>0)-Number((a.stillToBake||0)>0))||((b.stillToBake||0)-(a.stillToBake||0)));
  const toggle=k=>setOpenRow(o=>o===k?null:k);
- const nums=(waiting,stock,toBake)=><span className="pc-nums"><span>Waiting <b>{displayNumber(waiting)}</b></span><span>In stock <b>{displayNumber(stock)}</b></span><span>To bake <b>{displayNumber(toBake)}</b></span></span>;
+ const nums=(waiting,stock,toBake,batches,need)=><Tiles items={[['Waiting',waiting],['In stock',stock],['To bake',toBake],['Batches',batches,need?'sc-gold':'']]}/>;
  return <section className="panel plan-editor"><h3>Plan for {data.planDate}</h3>
  <p className="pc-tip">Tap a flavor’s name for its details. Pick a batch size, then Save plan at the bottom.</p>
  <fieldset disabled={saving} style={{border:0,padding:0}}><div className="pc-list">{ordered.map(r=>{
@@ -321,7 +327,7 @@ function PlanEditor({workspace,extras=[]}){
   const change=(key,v)=>setEdits(old=>({...old,[r.flavor]:{...(old[r.flavor]||{batchSize:r.batchSize,plannedBatches:r.plannedBatches,expected:[r.batchSize,r.plannedBatches]}),[key]:v===''?'':Number(v)}}));
   const warn=!!r.stockStatus||Object.values(r.stock).some(x=>typeof x==='number'&&x<0),open=openRow===r.flavor;
   return <article className={'pc-line'+(needs(r)?' pc-need':'')+(open?' pc-open':'')} key={r.flavor}>
-  <button type="button" className="pc-head" aria-expanded={open} onClick={()=>toggle(r.flavor)}><span className="pc-name"><strong>{r.flavor}</strong>{warn&&<span className="pc-warn" aria-label="Needs attention">!</span>}<span className="pc-chev" aria-hidden="true">{open?'▴':'▾'}</span></span>{nums(r.waiting,r.stockEquivalent,r.needed)}</button>
+  <button type="button" className="pc-head" aria-expanded={open} onClick={()=>toggle(r.flavor)}><span className="pc-name"><strong>{r.flavor}</strong>{warn&&<span className="pc-warn" aria-label="Needs attention">!</span>}<span className="pc-chev" aria-hidden="true">{open?'▴':'▾'}</span></span>{nums(r.waiting,r.stockEquivalent,r.needed,estimate(r,value.batchSize),needs(r))}</button>
   <div className="pc-ctrl"><label className="pc-size"><span>Batch</span>{SHORTBREAD.includes(r.flavor)?<input aria-label={r.flavor+' planning batch size'} type="number" inputMode="decimal" min="0.01" step="any" value={value.batchSize??''} onChange={ev=>change('batchSize',ev.target.value)}/>:<select aria-label={r.flavor+' planning batch size'} value={String(value.batchSize??'')} onChange={ev=>pickSize(r,Number(ev.target.value))}>{!SIZE_CHOICES.some(([n])=>n===value.batchSize)&&<option value={String(value.batchSize??'')} disabled={!(value.batchSize>0)}>{value.batchSize>0?displayNumber(value.batchSize)+' (as saved)':'Pick'}</option>}{SIZE_CHOICES.map(([n,l])=><option key={n} value={n}>{n} · {l}</option>)}</select>}</label><RecipeButton flavor={r.flavor} size={value.batchSize}/></div>
   {open&&<div className="pc-more">
    <div className="plan-numbers"><Figure label="Customers waiting" value={r.waiting}/><Figure label="In stock" value={r.stockEquivalent}/><Figure label="Still to bake" value={r.needed}/><Figure label="Batches estimated" value={estimate(r,value.batchSize)}/></div>
@@ -333,7 +339,7 @@ function PlanEditor({workspace,extras=[]}){
   </article>;
  })}{extraOrdered.map(f=>{const size=USUAL_BATCH,batches=typeof f.stillToBake==='number'?Math.ceil(f.stillToBake/size):null,k='new-'+f.flavor,open=openRow===k;
   return <article className={'pc-line'+((f.stillToBake||0)>0?' pc-need':'')+(open?' pc-open':'')} key={k}>
-  <button type="button" className="pc-head" aria-expanded={open} onClick={()=>toggle(k)}><span className="pc-name"><strong>{f.flavor}</strong>{(f.example||isNewFlavor(f.flavor))&&<span className="badge b-new">New</span>}<span className="pc-chev" aria-hidden="true">{open?'▴':'▾'}</span></span>{nums(f.waiting,f.inStock,f.stillToBake)}</button>
+  <button type="button" className="pc-head" aria-expanded={open} onClick={()=>toggle(k)}><span className="pc-name"><strong>{f.flavor}</strong>{(f.example||isNewFlavor(f.flavor))&&<span className="badge b-new">New</span>}<span className="pc-chev" aria-hidden="true">{open?'▴':'▾'}</span></span>{nums(f.waiting,f.inStock,f.stillToBake,batches,(f.stillToBake||0)>0)}</button>
   <div className="pc-ctrl"><span className="pc-size"><span>Batch</span><strong>40</strong></span><RecipeButton flavor={f.flavor} size={size}/></div>
   {f.example&&<p className="help">Example only, on this practice copy. Made-up numbers, to show how a new item looks.</p>}
   {open&&<div className="pc-more">
@@ -375,6 +381,28 @@ function PlanView({workspace,onKitchen,inventoryOnly=false}){
  {Object.values(r.stock).some(x=>typeof x==='number'&&x<0)&&<p className="notice">A stock figure is negative and needs attention. It has been kept visible.</p>}
  </article>)}</div>}
  </>}</>;
+}
+// In stock (Dec 30, 2026, from Peerybingle's Finished Inventory): one card per flavor with its package
+// counts on the front. Read only: the same SOS stock What to bake uses. Counts below zero show as they are.
+function StockView({workspace}){
+ const [all,setAll]=useState(false),[openRow,setOpenRow]=useState(null);
+ const data=workspace.data;
+ const list=data?(all?data.plan:data.plan.filter(r=>shown(data,r.flavor))):[];
+ const hidden=data?data.plan.length-data.plan.filter(r=>shown(data,r.flavor)).length:0;
+ const tilesFor=r=>{const sp=SHORTBREAD_PACKS[r.flavor];
+  const t=sp?[[sp.label,r.stock.s45]]:sizesFor(r.flavor).map(z=>[z.label.replace('oz',' oz'),r.stock[z.key]]);
+  return t.concat((r.packageStock||[]).map(p=>[p.label,p.stock]));};
+ return <><ReadStatus workspace={workspace}/>{data&&<section className="plan-editor"><h3>In stock</h3>
+ <p className="pc-tip">Bags on the shelf, as SOS last counted them. Tap a flavor for more.</p>
+ <div className="pc-list">{list.map(r=>{const open=openRow===r.flavor,neg=Object.values(r.stock).some(x=>typeof x==='number'&&x<0)||(r.packageStock||[]).some(p=>typeof p.stock==='number'&&p.stock<0);
+  return <article className={'pc-line'+(open?' pc-open':'')} key={r.flavor}>
+  <button type="button" className="pc-head" aria-expanded={open} onClick={()=>setOpenRow(o=>o===r.flavor?null:r.flavor)}><span className="pc-name"><strong>{r.flavor}</strong>{(neg||r.stockStatus)&&<span className="pc-warn" aria-label="Needs attention">!</span>}{!shown(data,r.flavor)&&<span className="badge">Turned off</span>}<span className="pc-chev" aria-hidden="true">{open?'▴':'▾'}</span></span><Tiles items={tilesFor(r)}/></button>
+  {open&&<div className="pc-more"><div className="package-details"><p>Waiting on orders: regular / single {displayNumber(r.demand.s45)} · 15 oz {displayNumber(r.demand.s15)} · 45 oz {displayNumber(r.demand.s450)}</p><p>In stock, counted in regular bags: {displayNumber(r.stockEquivalent)}</p></div>
+   {r.stockStatus&&<p className="notice">{r.stockStatus}</p>}
+   {neg&&<p className="notice">A count is below zero, so the paperwork in SOS needs a look. It's shown as it is.</p>}</div>}
+  </article>;})}</div>
+ {hidden>0&&<button className="t-link sc-all" onClick={()=>setAll(v=>!v)}>{all?'Show only products that are on':'Show all products ('+hidden+' turned off)'}</button>}
+ </section>}</>;
 }
 function Figure({label,value}){return <div><span>{label}</span><strong>{displayNumber(value)}</strong></div>;}
 function RecentBakes({workspace,standalone=false}){
@@ -923,6 +951,8 @@ function TakeOrderView(){
  const [saving,setSaving]=useState(false),[saveErr,setSaveErr]=useState(''),[saved,setSaved]=useState(null);
  const [book,setBook]=useState(null),[bookErr,setBookErr]=useState(''),[practice,setPractice]=useState(false);
  const [newForm,setNewForm]=useState(null),[formErr,setFormErr]=useState(null),[newShop,setNewShop]=useState(null);
+ const [unit,setUnitState]=useState(()=>{try{return localStorage.getItem('sb-order-unit')==='bags'?'bags':'cases';}catch(e){return 'cases';}});
+ const setUnit=u=>{setUnitState(u);try{localStorage.setItem('sb-order-unit',u);}catch(e){}};
  const orderId=useRef(newOrderId());
  const loadBook=useCallback(()=>{fetch('/api/takeorder?want=list').then(r=>r.json()).then(r=>{if(r.success){setPractice(!!r.practice);setBook((r.orders||[]).filter(o=>r.practice||o.status!=='Practice'));setBookErr('');}else setBookErr(r.notSetUp?'':'Saved orders couldn’t be read right now.');}).catch(()=>setBookErr('Saved orders couldn’t be read right now.'));},[]);
  useEffect(()=>{fetch('/api/takeorder?want=shops').then(r=>r.json()).then(r=>{if(r.success)setShops(r.shops||[]);else setShopErr(r.notSetUp?'Take an order isn’t set up yet.':'Your shops couldn’t be read right now. Try again in a minute.');}).catch(()=>setShopErr('Your shops couldn’t be read right now. Try again in a minute.'));loadBook();},[loadBook]);
@@ -989,13 +1019,13 @@ function TakeOrderView(){
    {!q&&list.length>25&&<p className="t-muted">Type to find the other {list.length-25} shops.</p>}</section></>}
    {bookList}</div>;
  }
- const rows=f=><div className="to-flavor" key={f.flavor}><strong className="to-name">{f.flavor}</strong><div className="to-sizes">{f.sizes.map(s=>{const n=qty[s.itemId]||0,bag=s.size==='bag',step=bag?6:1;return <div className={'to-size'+(n?' to-on':'')} key={s.itemId}>
+ const rows=f=><div className="to-flavor" key={f.flavor}><strong className="to-name">{f.flavor}</strong><div className="to-sizes">{f.sizes.map(s=>{const n=qty[s.itemId]||0,bag=s.size==='bag',step=bag&&unit==='cases'?CASE:1;return <div className={'to-size'+(n?' to-on':'')} key={s.itemId}>
   <span className="to-size-top">{bag?'Bags':s.label}<small>{s.price==null?'No price yet':priceText(s.price)+(bag?' a bag':' each')}</small></span>
   {s.price==null&&<label className="to-typed">Price each $<input inputMode="decimal" value={typed[s.itemId]||''} placeholder="0.00" onChange={e=>{const v=e.target.value.replace(/[^0-9.]/g,'').slice(0,7);setTyped(t=>({...t,[s.itemId]:v}));}} aria-label={'Price each for '+f.flavor+' '+s.label}/></label>}
   <span className="to-step"><button type="button" onClick={()=>bump(s,-step)} aria-label={'Fewer '+f.flavor+' '+s.label} disabled={!n}>−</button>
   <input inputMode="numeric" pattern="[0-9]*" value={n||''} placeholder="0" onChange={e=>type(s,e.target.value.replace(/[^0-9]/g,''))} aria-label={f.flavor+' '+s.label+' quantity'}/>
   <button type="button" onClick={()=>bump(s,step)} aria-label={'More '+f.flavor+' '+s.label}>+</button></span>
-  {bag&&n>0&&<small className="to-case">{n%6===0?(n/6)+(n===6?' case':' cases'):n+' bags'}</small>}</div>;})}</div></div>;
+  {bag&&n>0&&<small className="to-case">{bagsText(n)}</small>}</div>;})}</div></div>;
  const main=(menu||[]).filter(f=>ORDER_MAIN.includes(f.flavor)),others=(menu||[]).filter(f=>!ORDER_MAIN.includes(f.flavor));
  const otherOn=others.some(f=>f.sizes.some(s=>(qty[s.itemId]||0)>0));
  return <div className="today to-page">
@@ -1004,7 +1034,8 @@ function TakeOrderView(){
   {menuErr&&<section className="t-card"><p className="t-muted">{menuErr}</p></section>}
   {!menu&&!menuErr&&<section className="t-card"><p className="t-muted">Loading prices…</p></section>}
   {menu&&<>
-   <section className="t-card"><p className="t-muted to-hint">Bags go up a case (6) at a time. Tap the number to type any amount.</p>{main.map(rows)}
+   <ViewSwitch label="Count bags by" value={unit} onPick={setUnit} options={[['cases','Cases of 6'],['bags','Single bags']]}/>
+   <section className="t-card"><p className="t-muted to-hint">{unit==='cases'?'Bags go up a case (6) at a time.':'Bags go up one at a time.'} The box always shows bags. Tap the number to type any amount.</p>{main.map(rows)}
     {others.length>0&&(more||otherOn?others.map(rows):<button className="t-link" onClick={()=>setMore(true)}>More flavors ({others.length})</button>)}</section>
    <section className="t-card"><label className="pl-label">Note for this order (optional)<textarea className="to-note" rows="2" maxLength="300" value={note} onChange={e=>setNote(e.target.value)} placeholder="Delivery day, who to ask for…"/></label>
     <p className="t-muted to-hint">{newShop?'This is a new shop, so prices are your wholesale list. It’s added to SOS along with this order.':'Prices are what this shop paid in SOS last time, or your wholesale list if they haven’t bought that size before. For items like S’mores or shortbread it’s what another shop paid last; if no shop has bought it yet, you type the price once.'}</p></section>
@@ -1325,7 +1356,7 @@ function fillLine(orders,stock,front,aside){
 }
 const FILL_WORDS={ready:'Ready to ship',partly:'Partly covered',bake:'Waits on a bake',unchecked:'Not checked',unread:"Couldn't read this order"};
 function FillView({orders,fromSos}){
- const [data,setData]=useState(null),[state,setState]=useState('loading'),[pick,setPick]=useState(readFill),[showAside,setShowAside]=useState(false);
+ const [data,setData]=useState(null),[state,setState]=useState('loading'),[pick,setPick]=useState(readFill),[showAside,setShowAside]=useState(false),[openNo,setOpenNo]=useState(null);
  useEffect(()=>{fetch('/api/planner?want=fill').then(r=>r.json()).then(r=>{if(r.success&&Array.isArray(r.orders)){setData(r);setState('ok');
   // An order that's no longer open in SOS drops off the set-aside list (not on the made-up example).
   if(!r.example){const open=new Set(r.orders.map(o=>o.number)),cur=readFill(),keep={front:cur.front.filter(n=>open.has(n)),aside:cur.aside.filter(a=>open.has(a.n))};if(keep.front.length!==cur.front.length||keep.aside.length!==cur.aside.length){setPick(keep);saveFill(keep);}}}else setState(r.notReady?'notready':'error');}).catch(()=>setState('error'));},[]);
@@ -1349,17 +1380,24 @@ function FillView({orders,fromSos}){
  {!data.example&&data.stockSynced&&<p className="t-muted">Stock last copied from SOS {when(data.stockSynced)}. A bake or shipment since then shows after the next copy.</p>}
  {pick.front.length>0&&<div className="t-fu-btns"><button className="t-plain" onClick={()=>change({...pick,front:[]})}>Back to oldest first</button></div>}
  </section>
- <section className="t-card">{rows.map((o,i)=><div className="fill-row" key={o.number}>
-  <div className="fill-top"><span className="fill-pos">{i+1}</span><span className="t-shop-name"><strong>{o.shop||o.number}</strong><small>{o.number} · ordered {shortDate(o.date.slice(0,10))}{o.up?' · moved up':''}</small></span><span className={'fill-tag fill-'+o.state}>{FILL_WORDS[o.state]}</span></div>
+ <div className="pc-list fill-cards">{rows.map((o,i)=>{const open=openNo===o.number,ls=o.lines.map(l=>{const st=data.stock[l.itemId],label=(st&&st.label)||l.item,bag=/\bbag$/i.test(label)&&!fillUnchecked(st);return {label,qty:Number(l.qty)||0,bag};});
+  const total=ls.reduce((t,l)=>t+l.qty,0),cases=ls.reduce((t,l)=>t+(l.bag?Math.floor(l.qty/CASE):0),0),rest=total-cases*CASE,allBags=ls.every(l=>l.bag),unit=allBags?'bags':'items';
+  const toShip=cases?cases+' '+plural(cases,'case','cases')+(rest?' + '+rest+' '+(allBags?plural(rest,'bag','bags'):plural(rest,'item','items')):'')+' ('+total+' '+unit+')':total+' '+(allBags?plural(total,'bag','bags'):plural(total,'item','items'));
+  return <article className={'pc-line fill-card'+(open?' pc-open fill-wide':'')} key={o.number}>
+  <button type="button" className="pc-head" aria-expanded={open} onClick={()=>setOpenNo(n=>n===o.number?null:o.number)}><span className="fill-top"><span className="fill-pos">{i+1}</span><span className="t-shop-name"><strong>{o.shop||o.number}</strong><small>{o.number} · ordered {shortDate(o.date.slice(0,10))}{o.up?' · moved up':''}</small></span><span className={'fill-tag fill-'+o.state}>{FILL_WORDS[o.state]}</span></span><span className="fill-ship">To ship: <b>{toShip}</b><span className="pc-chev" aria-hidden="true">{open?'▴':'▾'}</span></span></button>
   {o.short.length>0&&<p className="t-muted fill-short">Short: {o.short.map(x=>`${x.need} of ${x.of} ${x.label}`).join(', ')}</p>}
-  {o.skip.length>0&&<p className="t-muted fill-short">Not checked: {o.skip.join(', ')}</p>}
-  <div className="t-fu-btns">{o.up?<button className="t-plain" onClick={()=>moveBack(o.number)}>Back to its place</button>:<button className="t-plain" onClick={()=>moveUp(o.number)}>Move up</button>}<button className="t-plain" onClick={()=>setAside(o.number)}>Set aside</button></div>
- </div>)}
- {!rows.length&&<p className="t-muted">No open orders in the line.</p>}
+  {open&&<div className="pc-more"><div className="fill-lines">{ls.map((l,k)=><p key={k}><span>{l.label}</span><b>{l.bag?bagsText(l.qty):l.qty}</b></p>)}</div>
+  {o.skip.length>0&&<p className="t-muted">Not checked: {o.skip.join(', ')}</p>}
+  <div className="t-fu-btns">{o.up?<button className="t-plain" onClick={()=>moveBack(o.number)}>Back to its place</button>:<button className="t-plain" onClick={()=>moveUp(o.number)}>Move up</button>}<button className="t-plain" onClick={()=>setAside(o.number)}>Set aside</button></div></div>}
+ </article>;})}</div>
+ <section className="t-card"> {!rows.length&&<p className="t-muted">No open orders in the line.</p>}
  {aside.length>0&&<><p className="t-sub">Set aside ({aside.length}){oldAside>0&&<span className="fill-tag fill-partly fill-inline">{oldAside} over 10 days</span>}</p>{showAside||oldAside>0?aside.map(o=><div className="fill-row" key={o.number}><div className="fill-top"><span className="t-shop-name"><strong>{o.shop||o.number}</strong><small>{o.number} · ordered {shortDate(o.date.slice(0,10))}</small></span><span className={'fill-tag '+(o.days>=FILL_OLD_DAYS?'fill-partly':'fill-unchecked')}>{o.days>=FILL_OLD_DAYS?`Set aside ${o.days} days, check on it`:o.days===0?'Set aside today':`Set aside ${o.days} ${o.days===1?'day':'days'}`}</span><button className="t-plain" onClick={()=>putBack(o.number)}>Put back</button></div></div>):<button className="t-link" onClick={()=>setShowAside(true)}>Show set aside orders ›</button>}</>}
  </section>
  {closed.length>0&&<section className="panel"><h3 className="order-group">Recently closed</h3>{closed.map((o,i)=><div className="order-row" key={`${o.id}:${i}`}><span>{o.id}</span><strong>{o.customer}</strong><span>{o.status}</span></div>)}</section>}</>;
 }
+// A safety net for the Dec 30 screens: if one of them fails to draw, the rest of Shop Book keeps working.
+class Safe extends React.Component{constructor(p){super(p);this.state={bad:false};}static getDerivedStateFromError(){return {bad:true};}componentDidCatch(e){try{console.error('Shop Book screen error',e);}catch(x){}}render(){return this.state.bad?this.props.fallback:this.props.children;}}
+const safeNote=what=><section className="t-card"><p className="t-muted">{what} couldn't show just now. The rest of Shop Book is fine. Reloading the page may fix it.</p></section>;
 function ViewSwitch({label,value,options,onPick}){return <div className="pl-bar area-switch"><div className="pl-seg" role="group" aria-label={label}>{options.map(([k,l])=><button key={k} className={value===k?'on':''} aria-pressed={value===k} onClick={()=>onPick(k)}>{l}</button>)}</div></div>;}
 function OrderList({orders,fromSos}){
  const row=(o,i)=><div className="order-row" key={`${o.id}:${i}`}><span>{o.id}</span><strong>{o.customer}</strong><span>{o.status}</span></div>;
@@ -1372,20 +1410,23 @@ const PJ_TAB_KEY='jc-projects-tab-v1';
 function Dashboard({workspace,onKitchen,onHelper}){
  const [projTab,setProjTabState]=useState(()=>{try{const t=localStorage.getItem(PJ_TAB_KEY);return t==='dev'||t==='ideas'?t:'projects';}catch(e){return 'projects';}}),[orderOpen,setOrderOpen]=useState(0);
  const setProjTab=t=>{setProjTabState(t);try{localStorage.setItem(PJ_TAB_KEY,t);}catch(e){}};
- const [area,setArea]=useState('today'),[kitchenView,setKitchenView]=useState('supplies'),[bakeView,setBakeView]=useState('what'),[orderView,setOrderView]=useState('take'),[settings,setSettings]=useState(false);
+ const [more,setMore]=useState(false),[area,setArea]=useState('today'),[kitchenView,setKitchenView]=useState('supplies'),[bakeView,setBakeView]=useState('what'),[orderView,setOrderView]=useState('take'),[settings,setSettings]=useState(false);
  const [orders,setOrders]=useState(null),[orderError,setOrderError]=useState(''),[orderNote,setOrderNote]=useState(''),[fromSos,setFromSos]=useState(false);
  const showList=area==='orders'&&orderView==='list';
  useEffect(()=>{if(!showList||orders)return;loadOrders().then(r=>{setOrders(r.orders);setFromSos(!!r.fromSos);const when=r.fromSos?syncedAt(r.synced):'';setOrderNote(r.fromSos?('Open or closed comes from SOS'+(when?', last updated '+when+'.':'.')):'Open or closed couldn’t be read from SOS just now, so these may be out of date.');}).catch(()=>setOrderError('Orders could not be loaded. No example orders are displayed.'));},[showList,orders]);
  // Links from Today still use the old names: 'planning' opens the Bake calendar, 'orders' the order list.
- function go(key){if(key==='planning'){setArea('bake');setBakeView('when');}else if(key==='orders'){setArea('orders');setOrderView('list');}else if(key==='fill'){setArea('orders');setOrderView('list');}else if(key==='plan'){setArea('bake');setBakeView('what');}else if(key==='supplies'){setArea('kitchen');setKitchenView('supplies');setOrderOpen(n=>n+1);}else if(key==='projects'){setArea('projects');setProjTab('projects');}else setArea(key);window.scrollTo(0,0);}
+ function go(key){if(key==='planning'){setArea('bake');setBakeView('when');}else if(key==='orders'){setArea('orders');setOrderView('list');}else if(key==='fill'){setArea('orders');setOrderView('list');}else if(key==='plan'){setArea('bake');setBakeView('what');}else if(key==='supplies'){setArea('kitchen');setKitchenView('supplies');setOrderOpen(n=>n+1);}else if(key==='projects'){setArea('projects');setProjTab('projects');}else setArea(key);setMore(false);window.scrollTo(0,0);}
  return <div className="content today-mode"><div className="form-hdr"><h2>Your bake overview</h2><p>See what is needed, then record what you actually made.</p></div><nav className="nav" aria-label="Shop Book areas">{AREAS.map(([key,label])=><button key={key} className={'nav-btn '+(area===key?'active':'')} aria-current={area===key?'page':undefined} onClick={()=>go(key)}>{label}</button>)}</nav>
+ {/* On a phone (under 700 px wide) the areas sit along the bottom; Kitchen and Projects are under More. */}
+ {more&&<div className="phone-more" role="menu">{[['kitchen','Kitchen'],['projects','Projects']].map(([key,label])=><button key={key} role="menuitem" className={area===key?'on':''} onClick={()=>go(key)}>{label}</button>)}</div>}
+ <nav className="phone-nav" aria-label="Shop Book areas on a phone">{[['today','Today'],['bake','Bake'],['orders','Orders'],['shops','Shops']].map(([key,label])=><button key={key} className={area===key?'on':''} aria-current={area===key?'page':undefined} onClick={()=>go(key)}>{label}</button>)}<button className={area==='kitchen'||area==='projects'||more?'on':''} aria-expanded={more} onClick={()=>setMore(v=>!v)}>More</button></nav>
  {area==='today'&&<TodayView workspace={workspace} onKitchen={onKitchen} onView={go}/>}
- {area==='bake'&&<><div className="today"><div className="t-record"><h2 className="t-hello">Bake</h2><button className="t-gold" onClick={onKitchen}>Record a completed bake</button></div><ViewSwitch label="Bake view" value={bakeView} onPick={setBakeView} options={[['what','What to bake'],['when','When to bake']]}/></div>
-  {bakeView==='when'?<PlanningView workspace={workspace} heading={null}/>:<section className="bake-what"><PlanView workspace={workspace} onKitchen={onKitchen}/></section>}
+ {area==='bake'&&<><div className="today"><div className="t-record"><h2 className="t-hello">Bake</h2><button className="t-gold" onClick={onKitchen}>Record a completed bake</button></div><ViewSwitch label="Bake view" value={bakeView} onPick={setBakeView} options={[['what','What to bake'],['stock','In stock'],['when','When to bake']]}/></div>
+  {bakeView==='when'?<PlanningView workspace={workspace} heading={null}/>:bakeView==='stock'?<section className="bake-what"><Safe fallback={safeNote('In stock')}><StockView workspace={workspace}/></Safe></section>:<section className="bake-what"><Safe fallback={safeNote('What to bake')}><PlanView workspace={workspace} onKitchen={onKitchen}/></Safe></section>}
   <RecentBakes workspace={workspace}/>
   <div className="area-settings"><button className="t-link" onClick={()=>setSettings(v=>!v)}>{settings?'Hide settings':'Settings: which products show'}</button>{settings&&<ProductVisibility workspace={workspace}/>}</div></>}
  {area==='orders'&&<><div className="today"><h2 className="t-hello">Orders</h2><ViewSwitch label="Orders view" value={orderView} onPick={setOrderView} options={[['take','Take an order'],['list','Open and recent']]}/></div>
-  {orderView==='take'?<TakeOrderView/>:(!orders||orderError)?<section className="panel">{orderError&&<p role="alert">{orderError}</p>}{!orders&&!orderError&&<p>Loading orders…</p>}</section>:<>{orderNote&&<p className="t-muted">{orderNote}</p>}<FillView orders={orders} fromSos={fromSos}/></>}</>}
+  {orderView==='take'?<Safe fallback={safeNote('Take an order')}><TakeOrderView/></Safe>:(!orders||orderError)?<section className="panel">{orderError&&<p role="alert">{orderError}</p>}{!orders&&!orderError&&<p>Loading orders…</p>}</section>:<>{orderNote&&<p className="t-muted">{orderNote}</p>}<Safe fallback={<section className="panel"><p className="t-muted">The order cards couldn't show just now, so here is the plain list.</p><OrderList orders={orders} fromSos={fromSos}/></section>}><FillView orders={orders} fromSos={fromSos}/></Safe></>}</>}
  {area==='shops'&&<ShopsView/>}
  {area==='kitchen'&&<div className="today"><h2 className="t-hello">Kitchen</h2>
   <ViewSwitch label="Kitchen view" value={kitchenView} onPick={setKitchenView} options={[['supplies','Supplies'],['count','Count'],['recipes','Recipes']]}/>
@@ -1885,6 +1926,33 @@ button.t-row.t-tap:last-of-type{border-bottom:0}
 .t-pj span{font-size:13px;color:#4a4a44;line-height:1.4}
 .t-red{color:#b3261e!important}
 .fill-row{border-bottom:1px solid rgba(0,0,0,0.08);padding:10px 0}
+.sc-tiles{display:flex;flex-wrap:wrap;gap:6px;margin-top:4px}
+.sc-tile{background:#f6f1e3;border-radius:8px;padding:4px 10px;min-width:64px;display:flex;flex-direction:column;align-items:center}
+.sc-tile small{font-size:12px;color:#6b6b65;font-weight:700}
+.sc-tile b{font-size:18px;color:#262626}
+.sc-tile.sc-gold{background:#f7e3a3}
+.sc-tile.sc-neg b{color:#993C1D}
+.sc-all{color:#fff}
+.fill-cards{margin-bottom:12px}
+.fill-card .pc-head{gap:6px}
+.fill-card .fill-top{width:100%}
+.fill-ship{display:flex;align-items:center;gap:6px;font-size:14px;color:#4a4a44;padding-left:32px}
+.fill-ship b{color:#262626}
+.fill-wide{grid-column:1/-1}
+.fill-lines p{display:flex;justify-content:space-between;gap:12px;margin:0;padding:4px 0;border-bottom:1px solid rgba(0,0,0,0.06);font-size:14px}
+.phone-nav,.phone-more{display:none}
+@media(max-width:699px){
+.today-mode>.nav{display:none}
+.content.today-mode{padding-bottom:calc(84px + env(safe-area-inset-bottom))}
+.phone-nav{display:flex;position:fixed;left:0;right:0;bottom:0;z-index:40;background:#1f4a2c;padding:6px 6px calc(6px + env(safe-area-inset-bottom));gap:4px;box-shadow:0 -2px 10px rgba(0,0,0,0.25)}
+.phone-nav button{flex:1;min-height:52px;border:0;border-radius:10px;background:transparent;color:#fff;font-weight:700;font-size:15px;cursor:pointer}
+.phone-nav button.on{background:#e8be35;color:#262626}
+.phone-more{display:grid;position:fixed;right:8px;bottom:calc(72px + env(safe-area-inset-bottom));z-index:41;background:#faf9f6;border-radius:12px;padding:6px;gap:4px;box-shadow:0 6px 20px rgba(0,0,0,0.3);min-width:160px}
+.phone-more button{min-height:48px;border:0;border-radius:8px;background:transparent;font-weight:700;font-size:16px;color:#262626;text-align:left;padding:0 14px;cursor:pointer}
+.phone-more button.on{background:#e8be35}
+.to-bar{bottom:calc(70px + env(safe-area-inset-bottom))}
+.cnt-save{bottom:calc(74px + env(safe-area-inset-bottom))}
+}
 .fill-top{display:flex;align-items:center;gap:10px}
 .fill-top .t-shop-name{flex:1}
 .fill-pos{font-weight:800;color:#285f39;min-width:22px}
