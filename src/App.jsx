@@ -1596,7 +1596,8 @@ const PJ_TAB_KEY='jc-projects-tab-v1';
 // Section colors (Kevin, Dec 31, 2026): each area tints its cards' raised edge and the selected tab's underline.
 // Change a color here only. These are for knowing where you are, never for warnings (red and orange stay for problems).
 // Kept soft and dusty on purpose (Kevin, Dec 31: bright warm tones read as warnings).
-const AREA_COLORS={today:'#b4b8b1',bake:'#d8bcae',orders:'#b4c7d8',shops:'#c3bfd6',kitchen:'#d9cca8',projects:'#d6b8c3'};
+// Round 3 (Kevin, Dec 31): still soft, but six clearly different hues so each area is easy to tell apart.
+const AREA_COLORS={today:'#c9c4b8',bake:'#dca794',orders:'#9dbfe3',shops:'#b7aee0',kitchen:'#e2c98a',projects:'#d9a3c6'};
 function Dashboard({workspace,onKitchen,onHelper}){
  const [projTab,setProjTabState]=useState(()=>{try{const t=localStorage.getItem(PJ_TAB_KEY);return t==='dev'||t==='ideas'?t:'projects';}catch(e){return 'projects';}}),[orderOpen,setOrderOpen]=useState(0);
  const setProjTab=t=>{setProjTabState(t);try{localStorage.setItem(PJ_TAB_KEY,t);}catch(e){}};
