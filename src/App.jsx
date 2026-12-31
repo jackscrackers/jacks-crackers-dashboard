@@ -480,7 +480,11 @@ function ProductCountView({workspace}){
   <button className="t-gold" onClick={()=>{setResult(null);setStep('pick');}}>Done</button></section>;
  // Pick flavors
  if(step==='pick'||!draft){
-  const on=flavors.filter(f=>!f.known||shown(data,f.flavor)).map(f=>f.flavor);
+  // Only flavors being made now (Kevin, Dec 31): Shop Book's own "Products shown" on/off setting decides,
+  // the same one What to bake and In stock use. A flavor Shop Book doesn't list yet shows when SOS has
+  // bags of it on the shelf, or when a Shop Book product that's on carries its name (shortbread).
+  const onNames=(data?.products||[]).filter(n=>shown(data,n)).map(flavorKey);
+  const on=flavors.filter(f=>f.known?shown(data,f.flavor):(f.items.some(it=>(it.onHand||0)>0)||onNames.some(k=>(' '+k+' ').includes(' '+flavorKey(f.flavor)+' ')))).map(f=>f.flavor);
   const goPicked=p=>{if(draft){save({...draft,picked:p,step:'count'});setStep('count');setMsg('');}else start(p);};
   return <PckPick flavors={flavors} on={on} draft={draft} last={last} onGo={goPicked} onThrowAway={throwAway}/>;
  }
@@ -532,12 +536,16 @@ function ProductCountView({workspace}){
 function PckPick({flavors,on,draft,last,onGo,onThrowAway}){
  const [sel,setSel]=useState(()=>new Set(draft?.picked||[]));
  const toggle=f=>setSel(s=>{const n=new Set(s);n.has(f)?n.delete(f):n.add(f);return n;});
+ const [showOff,setShowOff]=useState(false),off=flavors.filter(f=>!on.includes(f.flavor));
+ const chip=f=><button type="button" key={f.flavor} className={'pck-chip'+(sel.has(f.flavor)?' on':'')} aria-pressed={sel.has(f.flavor)} onClick={()=>toggle(f.flavor)}>{f.flavor}{!on.includes(f.flavor)?' (off)':''}</button>;
  return <section className="plan-editor"><h3>Count</h3>
   {draft&&<div className="pck-confirm"><p>You have a count in progress from {when(draft.startedAt)}. Your numbers so far are kept when you change flavors.</p><div className="pck-bar"><button className="sec-btn" onClick={()=>{onThrowAway();setSel(new Set());}}>Start over</button></div></div>}
   <p className="pc-tip">Which flavors are you counting? Only the ones you pick are checked against SOS.</p>
   {last&&<p className="pck-saved">Last count: {when(last.at)}{last.changed?', adjustment '+last.adjustmentNumber:', nothing needed changing'}</p>}
   <div className="pck-bar"><button className="sec-btn" onClick={()=>setSel(new Set(on))}>All flavors that are on</button><button className="sec-btn" onClick={()=>setSel(new Set())}>Clear</button></div>
-  <div className="pck-pick">{flavors.map(f=><button type="button" key={f.flavor} className={'pck-chip'+(sel.has(f.flavor)?' on':'')} aria-pressed={sel.has(f.flavor)} onClick={()=>toggle(f.flavor)}>{f.flavor}{!on.includes(f.flavor)?' (off)':''}</button>)}</div>
+  <div className="pck-pick">{flavors.filter(f=>on.includes(f.flavor)||sel.has(f.flavor)).map(chip)}</div>
+  {off.length>0&&<button type="button" className="t-link" onClick={()=>setShowOff(v=>!v)}>{showOff?'Hide turned-off flavors':'Show turned-off flavors ('+off.length+')'}</button>}
+  {showOff&&<div className="pck-pick">{off.filter(f=>!sel.has(f.flavor)).map(chip)}</div>}
   <div className="pck-bar"><button className="t-gold" disabled={!sel.size} onClick={()=>onGo([...sel])}>{draft?'Keep counting':'Start counting'} ({sel.size})</button></div>
  </section>;
 }
