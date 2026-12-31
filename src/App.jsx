@@ -404,6 +404,143 @@ function StockView({workspace}){
  {hidden>0&&<button className="t-link sc-all" onClick={()=>setAll(v=>!v)}>{all?'Show only products that are on':'Show all products ('+hidden+' turned off)'}</button>}
  </section>}</>;
 }
+// Product count (Kevin, Dec 31, 2026): the old Product Check, brought back. Count finished bags (cases of 6
+// plus loose bags) and other sizes, then see where SOS is off and fix SOS on Kevin's yes.
+// The list comes from the SOS stock copy (every finished SOS item in a flavor category), so new or returning
+// flavors and sizes show up by themselves. Kevin's four asks: count first (SOS numbers stay hidden until the
+// review), count only the flavors picked, save as you go on this device, and an optional reason per difference.
+// Only "Fix SOS" changes anything, through the bake script's "productCountFix" (one SOS inventory adjustment).
+const PCK_KEY='sb-product-count-v1',PCK_LAST='sb-product-count-last-v1';
+const PCK_SKIP_CATS=/^(z-ingredients|zz-supplies|y-recipes|zz-cases)$|s.?mores/i;
+const PCK_SKIP_NAMES=/\(s\)|recipe|flavor label|nutrition label|sticker|retail bag|^test$|^sku$|^sample/i;
+const PCK_REASONS=['samples','broken','market'];
+function pckSize(name,sku){const t=' '+supName(name).toLowerCase()+' ',s=String(sku||'').toUpperCase().replace(/\s+/g,'');
+ if(/\b45\s*oz/.test(t)||/-?B-?45$/.test(s))return {key:'s450',label:'45 oz bags',order:3};
+ if(/\b15\s*oz/.test(t)||/-?B-?15$/.test(s))return {key:'s15',label:'15 oz bags',order:2};
+ if(/\b18\s*oz/.test(t))return {key:'s18',label:'18 oz bags',order:4};
+ if(/\b2(\.0)?\s*oz/.test(t))return {key:'s2',label:'2 oz bags',order:5};
+ if(/\bretail\b/.test(t)||/-R$/.test(s))return {key:'bag',label:'Bags',order:1};
+ return {key:'other',label:supName(name),order:6};}
+function pckGroup(x){const c=supName(x.category);
+ if(!/seasonal|special/i.test(c))return c.replace(/\s+(crackers?|sales)$/i,'').trim()||c;
+ return supName(x.name).replace(/\.+/g,' ').replace(/\b(crackers?|retail|bulk|\d+(\.\d+)?\s*oz)\b/gi,' ').replace(/\s+/g,' ').trim();}
+// Every finished SOS item, grouped by flavor. Shop Book's own flavor name is used where one matches.
+function pckFlavors(items,data){
+ const names=data?.products||[],byKey={},byLen=[...names].sort((a,b)=>flavorKey(b).length-flavorKey(a).length);names.forEach(n=>{byKey[flavorKey(n)]=n;});
+ const known=new Set(names);
+ const groups={};
+ (items||[]).forEach(x=>{
+  if(x.type&&x.type!=='Inventory Item')return;
+  const cat=supName(x.category);if(!cat||PCK_SKIP_CATS.test(cat))return;
+  const name=supName(x.name);if(!name||PCK_SKIP_NAMES.test(name))return;
+  // The item's own name wins when it starts with a Shop Book flavor (Chocolate Graham 15 oz sits in SOS's
+  // Graham Cracker category); otherwise its SOS category decides.
+  const nk=flavorKey(name),byName=byLen.find(n=>nk===flavorKey(n)||nk.startsWith(flavorKey(n)+' '));
+  const g=pckGroup(x),flavor=byName||byKey[flavorKey(g)]||g,size=pckSize(name,x.sku);
+  if(size.key==='other'){const fw=flavorKey(flavor).split(' ');let w=name.replace(/\.+$/,'').split(/\s+/);while(w.length>1&&(fw.includes(flavorKey(w[0]))||/^crackers?[.,]?$/i.test(w[0])||w[0]==='&'))w=w.slice(1);size.label=w.join(' ').replace(/^[,.\s]+/,'');}
+  const f=groups[flavor]||(groups[flavor]={flavor,known:known.has(flavor),items:[]});
+  f.items.push({id:String(x.id),name,size,onHand:typeof x.onHand==='number'&&isFinite(x.onHand)?x.onHand:null});
+ });
+ return Object.values(groups).map(f=>({...f,items:f.items.sort((a,b)=>a.size.order-b.size.order||a.name.localeCompare(b.name))})).sort((a,b)=>a.flavor.localeCompare(b.flavor));
+}
+function pckRead(key){try{const v=JSON.parse(localStorage.getItem(key)||'null');return v&&typeof v==='object'?v:null;}catch(e){return null;}}
+function pckWrite(key,v){try{if(v)localStorage.setItem(key,JSON.stringify(v));else localStorage.removeItem(key);}catch(e){}}
+const pckNum=v=>v===''||v===null||v===undefined?null:Math.max(0,Math.floor(Number(v)||0));
+// A bag row counts as counted once cases or loose bags has a number. A blank row is left alone in SOS.
+function pckTotal(c){if(!c)return null;const cs=pckNum(c.cases),lo=pckNum(c.loose),n=pckNum(c.n);
+ if(cs===null&&lo===null)return n;return (cs||0)*CASE+(lo||0);}
+function pckNewId(){return 'C'+Date.now().toString(36)+Math.random().toString(36).slice(2,8);}
+function PckStepper({label,value,onChange}){
+ const v=pckNum(value);
+ return <label className="pck-step"><span>{label}</span><span className="pck-ctl">
+  <button type="button" aria-label={'One less '+label} onClick={()=>onChange(v===null||v===0?(v===0?'':0):v-1)}>−</button>
+  <input inputMode="numeric" pattern="[0-9]*" value={v===null?'':v} placeholder="—" onChange={e=>{const t=e.target.value.replace(/[^0-9]/g,'');onChange(t===''?'':Number(t));}}/>
+  <button type="button" aria-label={'One more '+label} onClick={()=>onChange((v||0)+1)}>+</button></span></label>;
+}
+function ProductCountView({workspace}){
+ const data=workspace.data;
+ const [items,setItems]=useState(null),[synced,setSynced]=useState(''),[err,setErr]=useState(''),[snapshot,setSnapshot]=useState(false);
+ const [draft,setDraft]=useState(()=>pckRead(PCK_KEY)),[step,setStep]=useState(()=>pckRead(PCK_KEY)?.step||'pick');
+ const [openMore,setOpenMore]=useState({}),[busy,setBusy]=useState(false),[confirm,setConfirm]=useState(false),[result,setResult]=useState(null),[msg,setMsg]=useState('');
+ const last=pckRead(PCK_LAST);
+ useEffect(()=>{fetch('/api/supplies').then(r=>r.json()).then(r=>{if(!r.success||!Array.isArray(r.items)){setErr('The SOS stock list couldn’t be read right now. Try again in a minute.');return;}setItems(r.items);setSynced(r.synced||'');setSnapshot(!!r.snapshot);}).catch(()=>setErr('The SOS stock list couldn’t be read right now. Try again in a minute.'));},[]);
+ const flavors=items?pckFlavors(items,data):[];
+ const save=d=>{const next={...d,savedAt:new Date().toISOString()};setDraft(next);pckWrite(PCK_KEY,next);};
+ const start=picked=>{save({id:pckNewId(),startedAt:new Date().toISOString(),picked,counts:{},reasons:{},step:'count'});setStep('count');setResult(null);setMsg('');};
+ const setCount=(id,part,value)=>save({...draft,counts:{...draft.counts,[id]:{...(draft.counts[id]||{}),[part]:value}}});
+ const go=s=>{setStep(s);if(draft)save({...draft,step:s});setConfirm(false);setMsg('');window.scrollTo&&window.scrollTo(0,0);};
+ const throwAway=()=>{pckWrite(PCK_KEY,null);setDraft(null);setStep('pick');setConfirm(false);setMsg('');};
+ if(err)return <section className="plan-editor"><h3>Count</h3><p className="notice">{err}</p></section>;
+ if(!items)return <section className="plan-editor"><h3>Count</h3><p className="pc-tip">Loading your products…</p></section>;
+ const copyLine=<p className="pc-tip">SOS numbers are from the copy taken {synced?when(synced):'at the last refresh'}. Fixing SOS checks SOS again first.{snapshot?' This practice copy is showing an older saved list.':''}</p>;
+ // Done screen
+ if(result)return <section className="plan-editor"><h3>Count saved</h3>
+  {result.changed?<p className="pc-tip">SOS is fixed. Adjustment {result.adjustmentNumber||result.adjustmentId} changed {result.changed} {plural(result.changed,'item','items')}.</p>:<p className="pc-tip">Everything you counted already matched SOS, so nothing was changed.</p>}
+  <div className="pc-list">{(result.lines||[]).filter(l=>l.change).map(l=><article className="pc-line" key={l.itemId}><strong>{l.name}</strong><p className="pck-diff">SOS had {displayNumber(l.before)}, now {displayNumber(l.counted)} ({l.change>0?'+':''}{displayNumber(l.change)})</p></article>)}</div>
+  <button className="t-gold" onClick={()=>{setResult(null);setStep('pick');}}>Done</button></section>;
+ // Pick flavors
+ if(step==='pick'||!draft){
+  const on=flavors.filter(f=>!f.known||shown(data,f.flavor)).map(f=>f.flavor);
+  const goPicked=p=>{if(draft){save({...draft,picked:p,step:'count'});setStep('count');setMsg('');}else start(p);};
+  return <PckPick flavors={flavors} on={on} draft={draft} last={last} onGo={goPicked} onThrowAway={throwAway}/>;
+ }
+ const picked=flavors.filter(f=>draft.picked.includes(f.flavor));
+ const counted=[];picked.forEach(f=>f.items.forEach(it=>{const n=pckTotal(draft.counts[it.id]);if(n!==null)counted.push({...it,flavor:f.flavor,counted:n});}));
+ // Count screen: no SOS numbers on it, so you count what's on the shelf.
+ if(step==='count')return <section className="plan-editor"><h3>Count</h3>
+  <p className="pc-tip">Count what’s on the shelf. A case is {CASE} bags. Leave a line blank to skip it; only lines with a number are checked.</p>
+  <p className="pck-saved">Saved on this device {draft.savedAt?when(draft.savedAt):''}</p>
+  <div className="pc-list">{picked.map(f=>{const main=f.items.filter(it=>it.size.key==='bag'),rest=f.items.filter(it=>it.size.key!=='bag');
+   const restCounted=rest.some(it=>pckTotal(draft.counts[it.id])!==null),more=openMore[f.flavor]||restCounted||!main.length;
+   return <article className="pc-line" key={f.flavor}><strong className="pck-flavor">{f.flavor}</strong>
+    {main.map(it=>{const c=draft.counts[it.id]||{},n=pckTotal(c);return <div className="pck-row" key={it.id}>
+     <PckStepper label="Cases" value={c.cases} onChange={v=>setCount(it.id,'cases',v)}/>
+     <PckStepper label="Loose bags" value={c.loose} onChange={v=>setCount(it.id,'loose',v)}/>
+     <p className="pck-total">{n===null?'Not counted':'= '+n+' '+plural(n,'bag','bags')}</p></div>;})}
+    {rest.length>0&&(more?rest.map(it=>{const c=draft.counts[it.id]||{};return <div className="pck-row" key={it.id}><PckStepper label={it.size.label} value={c.n} onChange={v=>setCount(it.id,'n',v)}/></div>;})
+     :<button type="button" className="t-link" onClick={()=>setOpenMore(o=>({...o,[f.flavor]:true}))}>Other sizes ({rest.length})</button>)}
+   </article>;})}</div>
+  <div className="pck-bar"><button className="sec-btn" onClick={()=>go('pick')}>Change flavors</button><button className="t-gold" disabled={!counted.length} onClick={()=>go('review')}>Review count ({counted.length})</button></div>
+ </section>;
+ // Review: now SOS numbers show, with only the differences up front.
+ const diffs=counted.map(it=>({...it,sos:it.onHand,diff:it.onHand===null?null:it.counted-it.onHand})).filter(it=>it.diff!==0);
+ const matches=counted.length-diffs.length,fixable=diffs;
+ const setReason=(id,v)=>save({...draft,reasons:{...draft.reasons,[id]:String(v).slice(0,30)}});
+ async function fix(){
+  setBusy(true);setMsg('');
+  const lines=counted.map(it=>({itemId:Number(it.id),name:it.name,counted:it.counted,sosSeen:it.onHand,reason:(draft.reasons[it.id]||'').trim()}));
+  const r=await apiCall('productCountFix',{countId:draft.id,lines});
+  setBusy(false);setConfirm(false);
+  if(r&&r.success){const done={...r,countId:draft.id,at:new Date().toISOString()};pckWrite(PCK_LAST,{at:done.at,adjustmentNumber:r.adjustmentNumber||r.adjustmentId||'',changed:r.changed||0});pckWrite(PCK_KEY,null);setDraft(null);setResult(done);return;}
+  if(r&&/unknown action/i.test(String(r.error||'')))setMsg('Fixing SOS isn’t switched on yet. It comes with the next update to the bake script. Nothing was changed in SOS, and your count is still saved on this device.');
+  else setMsg((r&&r.error?r.error+' ':'')+'Nothing is known to have changed in SOS. Your count is still saved on this device.');
+ }
+ return <section className="plan-editor"><h3>Review count</h3>
+  {copyLine}
+  {diffs.length?<div className="pc-list">{diffs.map(d=><article className="pc-line pc-need" key={d.id}><strong>{d.flavor}</strong> <span className="pck-size">{d.size.key==='bag'?'bags':d.size.label}</span>
+   {d.diff===null?<p className="pck-diff">You counted {d.counted}. SOS has no number for this one, so it can’t be compared.</p>
+   :<p className="pck-diff">SOS says {displayNumber(d.sos)}, you counted {d.counted}: <b>{d.diff<0?'short '+displayNumber(-d.diff):'over '+displayNumber(d.diff)}</b></p>}
+   {d.diff!==null&&<div className="pck-why"><input value={draft.reasons[d.id]||''} maxLength={30} placeholder="Why? (optional)" onChange={e=>setReason(d.id,e.target.value)}/>{PCK_REASONS.map(w=><button type="button" key={w} className={'pck-chip'+((draft.reasons[d.id]||'')===w?' on':'')} onClick={()=>setReason(d.id,(draft.reasons[d.id]||'')===w?'':w)}>{w}</button>)}</div>}
+  </article>)}</div>:<p className="pc-tip">Everything you counted matches SOS.</p>}
+  {matches>0&&<p className="pc-tip">{matches} {plural(matches,'line matches','lines match')} SOS and won’t be changed.</p>}
+  {msg&&<p className="notice" role="alert">{msg}</p>}
+  {confirm?<div className="pck-confirm"><p>This changes SOS: {fixable.length} {plural(fixable.length,'item','items')} will be set to your count in one inventory adjustment. Should I fix SOS?</p>
+   <div className="pck-bar"><button className="sec-btn" disabled={busy} onClick={()=>setConfirm(false)}>Not yet</button><button className="t-gold" disabled={busy} onClick={fix}>{busy?'Fixing SOS…':'Yes, fix SOS'}</button></div></div>
+  :<div className="pck-bar"><button className="sec-btn" onClick={()=>go('count')}>Back to counting</button>{fixable.length>0&&<button className="t-gold" onClick={()=>setConfirm(true)}>Fix SOS ({fixable.length})</button>}</div>}
+ </section>;
+}
+function PckPick({flavors,on,draft,last,onGo,onThrowAway}){
+ const [sel,setSel]=useState(()=>new Set(draft?.picked||[]));
+ const toggle=f=>setSel(s=>{const n=new Set(s);n.has(f)?n.delete(f):n.add(f);return n;});
+ return <section className="plan-editor"><h3>Count</h3>
+  {draft&&<div className="pck-confirm"><p>You have a count in progress from {when(draft.startedAt)}. Your numbers so far are kept when you change flavors.</p><div className="pck-bar"><button className="sec-btn" onClick={()=>{onThrowAway();setSel(new Set());}}>Start over</button></div></div>}
+  <p className="pc-tip">Which flavors are you counting? Only the ones you pick are checked against SOS.</p>
+  {last&&<p className="pck-saved">Last count: {when(last.at)}{last.changed?', adjustment '+last.adjustmentNumber:', nothing needed changing'}</p>}
+  <div className="pck-bar"><button className="sec-btn" onClick={()=>setSel(new Set(on))}>All flavors that are on</button><button className="sec-btn" onClick={()=>setSel(new Set())}>Clear</button></div>
+  <div className="pck-pick">{flavors.map(f=><button type="button" key={f.flavor} className={'pck-chip'+(sel.has(f.flavor)?' on':'')} aria-pressed={sel.has(f.flavor)} onClick={()=>toggle(f.flavor)}>{f.flavor}{!on.includes(f.flavor)?' (off)':''}</button>)}</div>
+  <div className="pck-bar"><button className="t-gold" disabled={!sel.size} onClick={()=>onGo([...sel])}>{draft?'Keep counting':'Start counting'} ({sel.size})</button></div>
+ </section>;
+}
 function Figure({label,value}){return <div><span>{label}</span><strong>{displayNumber(value)}</strong></div>;}
 function RecentBakes({workspace,standalone=false}){
  const [local,setLocal]=useState(readReceipts);
@@ -1460,8 +1597,8 @@ function Dashboard({workspace,onKitchen,onHelper}){
  {more&&<div className="phone-more" role="menu">{[['kitchen','Kitchen'],['projects','Projects']].map(([key,label])=><button key={key} role="menuitem" className={area===key?'on':''} onClick={()=>go(key)}>{label}</button>)}</div>}
  <nav className="phone-nav" aria-label="Shop Book areas on a phone">{[['today','Today'],['bake','Bake'],['orders','Orders'],['shops','Shops']].map(([key,label])=><button key={key} className={area===key?'on':''} aria-current={area===key?'page':undefined} onClick={()=>go(key)}>{label}</button>)}<button className={area==='kitchen'||area==='projects'||more?'on':''} aria-expanded={more} onClick={()=>setMore(v=>!v)}>More</button></nav>
  {area==='today'&&<TodayView workspace={workspace} onKitchen={onKitchen} onView={go}/>}
- {area==='bake'&&<><div className="today"><div className="t-record"><h2 className="t-hello">Bake</h2><button className="t-gold" onClick={onKitchen}>Record a completed bake</button></div><ViewSwitch label="Bake view" value={bakeView} onPick={setBakeView} options={[['what','What to bake'],['stock','In stock'],['when','When to bake']]}/></div>
-  {bakeView==='when'?<PlanningView workspace={workspace} heading={null}/>:bakeView==='stock'?<section className="bake-what"><Safe fallback={safeNote('In stock')}><StockView workspace={workspace}/></Safe></section>:<section className="bake-what"><Safe fallback={safeNote('What to bake')}><PlanView workspace={workspace} onKitchen={onKitchen}/></Safe></section>}
+ {area==='bake'&&<><div className="today"><div className="t-record"><h2 className="t-hello">Bake</h2><button className="t-gold" onClick={onKitchen}>Record a completed bake</button></div><ViewSwitch label="Bake view" value={bakeView} onPick={setBakeView} options={[['what','What to bake'],['stock','In stock'],['count','Count'],['when','When to bake']]}/></div>
+  {bakeView==='when'?<PlanningView workspace={workspace} heading={null}/>:bakeView==='stock'?<section className="bake-what"><Safe fallback={safeNote('In stock')}><StockView workspace={workspace}/></Safe></section>:bakeView==='count'?<section className="bake-what"><Safe fallback={safeNote('Count')}><ProductCountView workspace={workspace}/></Safe></section>:<section className="bake-what"><Safe fallback={safeNote('What to bake')}><PlanView workspace={workspace} onKitchen={onKitchen}/></Safe></section>}
   <RecentBakes workspace={workspace}/>
   <div className="area-settings"><button className="t-link" onClick={()=>setSettings(v=>!v)}>{settings?'Hide settings':'Settings: which products show'}</button>{settings&&<ProductVisibility workspace={workspace}/>}</div></>}
  {area==='orders'&&<><div className="today"><h2 className="t-hello">Orders</h2><ViewSwitch label="Orders view" value={orderView} onPick={setOrderView} options={[['take','Take an order'],['list','Open and recent']]}/></div>
@@ -2096,6 +2233,26 @@ button.t-row.t-tap:last-of-type{border-bottom:0}
 .t-top>.t-card:first-child .t-head h3{font-size:19px;font-weight:800;color:#1d4429}
 .t-pair{gap:16px}
 .t-pair+.t-pair{margin-top:16px}
+.pck-row{display:flex;flex-wrap:wrap;align-items:flex-end;gap:10px 16px;margin-top:8px}
+.pck-flavor{display:block;font-size:17px}
+.pck-step{display:flex;flex-direction:column;gap:4px;font-size:13px;color:#4a4a44}
+.pck-ctl{display:flex;align-items:center;gap:6px}
+.pck-ctl button{width:44px;height:44px;border-radius:10px;border:1px solid #d9d6cc;background:#f5f3ec;font-size:22px;font-weight:700;color:#262626;cursor:pointer}
+.pck-ctl input{width:64px;height:44px;text-align:center;font-size:20px;border:1px solid #d9d6cc;border-radius:10px;color:#262626;background:#fff}
+.pck-total{margin:0 0 10px;font-weight:700;color:#262626}
+.pck-saved{color:#e8f0ea;font-size:13px;margin:0 0 8px;opacity:.85}
+.pck-bar{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin:10px 0}
+.pck-bar .sec-btn{flex:0 0 auto;color:#e8f0ea;border-color:rgba(255,255,255,.35)}
+.pck-pick{display:flex;flex-wrap:wrap;gap:8px;margin:8px 0}
+.pck-chip{border:1px solid #d9d6cc;background:#fff;color:#262626;border-radius:999px;padding:10px 14px;font-size:15px;cursor:pointer}
+.pck-chip.on{background:#e8be35;border-color:#e8be35;font-weight:700}
+.pck-why{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-top:6px}
+.pck-why input{flex:1 1 140px;min-width:120px;height:40px;border:1px solid #d9d6cc;border-radius:8px;padding:0 10px;font-size:15px;color:#262626}
+.pck-why .pck-chip{padding:6px 12px;font-size:14px}
+.pck-diff{margin:4px 0 0;color:#262626}
+.pck-size{color:#6b6b64;font-size:14px}
+.pck-confirm{background:#fff;color:#262626;border-radius:10px;padding:10px 12px;margin:10px 0}
+.pck-confirm .sec-btn{color:#4a4a44;border-color:#d9d6cc}
 `;
 
 function Panel({title,dot,children}){
