@@ -441,7 +441,9 @@ function pckFlavors(items,data){
   const f=groups[flavor]||(groups[flavor]={flavor,known:known.has(flavor),items:[]});
   f.items.push({id:String(x.id),name,size,onHand:typeof x.onHand==='number'&&isFinite(x.onHand)?x.onHand:null});
  });
- return Object.values(groups).map(f=>({...f,items:f.items.sort((a,b)=>a.size.order-b.size.order||a.name.localeCompare(b.name))})).sort((a,b)=>a.flavor.localeCompare(b.flavor));
+ // Same order as What to bake and In stock (the bake plan's own list); anything not in it goes after, A to Z.
+ const order=(data?.plan||[]).map(r=>r.flavor),place=f=>{const i=order.indexOf(f);return i<0?1e6:i;};
+ return Object.values(groups).map(f=>({...f,items:f.items.sort((a,b)=>a.size.order-b.size.order||a.name.localeCompare(b.name))})).sort((a,b)=>place(a.flavor)-place(b.flavor)||a.flavor.localeCompare(b.flavor));
 }
 function pckRead(key){try{const v=JSON.parse(localStorage.getItem(key)||'null');return v&&typeof v==='object'?v:null;}catch(e){return null;}}
 function pckWrite(key,v){try{if(v)localStorage.setItem(key,JSON.stringify(v));else localStorage.removeItem(key);}catch(e){}}
@@ -2241,22 +2243,22 @@ button.t-row.t-tap:last-of-type{border-bottom:0}
 .t-top>.t-card:first-child .t-head h3{font-size:19px;font-weight:800;color:#1d4429}
 .t-pair{gap:16px}
 .t-pair+.t-pair{margin-top:16px}
-.pck-row{display:flex;flex-wrap:wrap;align-items:flex-end;gap:10px 16px;margin-top:8px}
-.pck-flavor{display:block;font-size:17px}
-.pck-step{display:flex;flex-direction:column;gap:4px;font-size:13px;color:#4a4a44}
-.pck-ctl{display:flex;align-items:center;gap:6px}
-.pck-ctl button{width:44px;height:44px;border-radius:10px;border:1px solid #d9d6cc;background:#f5f3ec;font-size:22px;font-weight:700;color:#262626;cursor:pointer}
-.pck-ctl input{width:64px;height:44px;text-align:center;font-size:20px;border:1px solid #d9d6cc;border-radius:10px;color:#262626;background:#fff}
-.pck-total{margin:0 0 10px;font-weight:700;color:#262626}
+.pck-row{display:flex;flex-wrap:wrap;align-items:center;gap:6px 14px;margin-top:4px}
+.pck-flavor{display:block;font-size:16px}
+.pck-step{display:flex;align-items:center;gap:6px;font-size:13px;color:#4a4a44}
+.pck-ctl{display:flex;align-items:center;gap:4px}
+.pck-ctl button{width:34px;height:34px;min-height:0!important;padding:0;border-radius:8px;border:1px solid #d9d6cc;background:#f5f3ec;font-size:18px;font-weight:700;color:#262626;text-align:center;cursor:pointer}
+.pck-ctl input{width:48px;height:34px;text-align:center;font-size:16px;border:1px solid #d9d6cc;border-radius:8px;color:#262626;background:#fff}
+.pck-total{margin:0;font-weight:700;color:#262626;font-size:14px}
 .pck-saved{color:#e8f0ea;font-size:13px;margin:0 0 8px;opacity:.85}
 .pck-bar{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin:10px 0}
 .pck-bar .sec-btn{flex:0 0 auto;color:#e8f0ea;border-color:rgba(255,255,255,.35)}
 .pck-pick{display:flex;flex-wrap:wrap;gap:8px;margin:8px 0}
-.pck-chip{border:1px solid #d9d6cc;background:#fff;color:#262626;border-radius:999px;padding:10px 14px;font-size:15px;cursor:pointer}
+.pck-chip{border:1px solid #d9d6cc;background:#fff;color:#262626;border-radius:999px;padding:6px 12px;min-height:0!important;font-size:15px;font-weight:600;text-align:center;cursor:pointer}
 .pck-chip.on{background:#e8be35;border-color:#e8be35;font-weight:700}
 .pck-why{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-top:6px}
-.pck-why input{flex:1 1 140px;min-width:120px;height:40px;border:1px solid #d9d6cc;border-radius:8px;padding:0 10px;font-size:15px;color:#262626}
-.pck-why .pck-chip{padding:6px 12px;font-size:14px}
+.pck-why input{flex:1 1 140px;min-width:120px;height:34px;border:1px solid #d9d6cc;border-radius:8px;padding:0 10px;font-size:15px;color:#262626}
+.pck-why .pck-chip{padding:4px 10px;font-size:14px}
 .pck-diff{margin:4px 0 0;color:#262626}
 .pck-size{color:#6b6b64;font-size:14px}
 .pck-confirm{background:#fff;color:#262626;border-radius:10px;padding:10px 12px;margin:10px 0}
