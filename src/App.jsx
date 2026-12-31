@@ -1595,7 +1595,8 @@ function OrderList({orders,fromSos}){
 const PJ_TAB_KEY='jc-projects-tab-v1';
 // Section colors (Kevin, Dec 31, 2026): each area tints its cards' raised edge and the selected tab's underline.
 // Change a color here only. These are for knowing where you are, never for warnings (red and orange stay for problems).
-const AREA_COLORS={today:'#878787',bake:'#F0997B',orders:'#85B7EB',shops:'#AFA9EC',kitchen:'#FAC775',projects:'#ED93B1'};
+// Kept soft and dusty on purpose (Kevin, Dec 31: bright warm tones read as warnings).
+const AREA_COLORS={today:'#b4b8b1',bake:'#d8bcae',orders:'#b4c7d8',shops:'#c3bfd6',kitchen:'#d9cca8',projects:'#d6b8c3'};
 function Dashboard({workspace,onKitchen,onHelper}){
  const [projTab,setProjTabState]=useState(()=>{try{const t=localStorage.getItem(PJ_TAB_KEY);return t==='dev'||t==='ideas'?t:'projects';}catch(e){return 'projects';}}),[orderOpen,setOrderOpen]=useState(0);
  const setProjTab=t=>{setProjTabState(t);try{localStorage.setItem(PJ_TAB_KEY,t);}catch(e){}};
@@ -2268,8 +2269,14 @@ button.t-row.t-tap:last-of-type{border-bottom:0}
 .pck-confirm .sec-btn{color:#4a4a44;border-color:#d9d6cc}
 /* Dec 31: section colors. Every card gets a raised edge on its left in its area's color (set in AREA_COLORS). */
 .sb-area .t-card,.sb-area .panel,.sb-area .plan-card,.sb-area .receipt,.sb-area .size-pick,.sb-area .pc-line,.sb-area .sh-card{box-shadow:-5px 3px 0 0 var(--area)}
-.sb-area .sh-card.sh-on{box-shadow:inset 3px 0 0 #e8be35,-5px 3px 0 0 var(--area)}
-.sb-area .pj-card{box-shadow:-5px 3px 0 0 var(--area),0 3px 10px rgba(0,0,0,0.12)}
+/* One edge per card: the selected shop keeps its gold outline only; Projects cards drop their old soft shadow; */
+/* a plan section that only holds cards gets no edge of its own; In stock and order cards lose their gray side line, */
+/* and a card that needs baking keeps its gold side line instead of the area color. */
+.sb-area .sh-card.sh-on{box-shadow:-5px 3px 0 0 var(--area)}
+.sb-area .pj-card{box-shadow:-5px 3px 0 0 var(--area)}
+.sb-area .panel.plan-editor{box-shadow:none}
+.sb-area .pc-line{border-left:0;padding-left:17px}
+.sb-area .pc-line.pc-need{border-left:5px solid #e8be35;padding-left:12px;box-shadow:none}
 .sb-area .area-switch .pl-seg button.on{position:relative}
 .sb-area .area-switch .pl-seg button.on::after{content:"";position:absolute;left:14px;right:14px;bottom:-8px;height:3px;border-radius:2px;background:var(--area)}
 .sb-area .area-switch{margin-bottom:16px}
