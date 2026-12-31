@@ -1593,6 +1593,9 @@ function OrderList({orders,fromSos}){
  <h3 className="order-group">Recently closed</h3>{closed.length?closed.map(row):<p className="help">None to show.</p>}</>;
 }
 const PJ_TAB_KEY='jc-projects-tab-v1';
+// Section colors (Kevin, Dec 31, 2026): each area tints its cards' raised edge and the selected tab's underline.
+// Change a color here only. These are for knowing where you are, never for warnings (red and orange stay for problems).
+const AREA_COLORS={today:'#878787',bake:'#F0997B',orders:'#85B7EB',shops:'#AFA9EC',kitchen:'#FAC775',projects:'#ED93B1'};
 function Dashboard({workspace,onKitchen,onHelper}){
  const [projTab,setProjTabState]=useState(()=>{try{const t=localStorage.getItem(PJ_TAB_KEY);return t==='dev'||t==='ideas'?t:'projects';}catch(e){return 'projects';}}),[orderOpen,setOrderOpen]=useState(0);
  const setProjTab=t=>{setProjTabState(t);try{localStorage.setItem(PJ_TAB_KEY,t);}catch(e){}};
@@ -1602,7 +1605,7 @@ function Dashboard({workspace,onKitchen,onHelper}){
  useEffect(()=>{if(!showList||orders)return;loadOrders().then(r=>{setOrders(r.orders);setFromSos(!!r.fromSos);const when=r.fromSos?syncedAt(r.synced):'';setOrderNote(r.fromSos?('Open or closed comes from SOS'+(when?', last updated '+when+'.':'.')):'Open or closed couldn’t be read from SOS just now, so these may be out of date.');}).catch(()=>setOrderError('Orders could not be loaded. No example orders are displayed.'));},[showList,orders]);
  // Links from Today still use the old names: 'planning' opens the Bake calendar, 'orders' the order list.
  function go(key){if(key==='planning'){setArea('bake');setBakeView('when');}else if(key==='orders'){setArea('orders');setOrderView('list');}else if(key==='fill'){setArea('orders');setOrderView('list');}else if(key==='take'){setArea('orders');setOrderView('take');}else if(key==='plan'){setArea('bake');setBakeView('what');}else if(key==='supplies'){setArea('kitchen');setKitchenView('supplies');setOrderOpen(n=>n+1);}else if(key==='projects'){setArea('projects');setProjTab('projects');}else setArea(key);setMore(false);window.scrollTo(0,0);}
- return <div className="content today-mode"><div className="form-hdr"><h2>Your bake overview</h2><p>See what is needed, then record what you actually made.</p></div><nav className="nav" aria-label="Shop Book areas">{AREAS.map(([key,label])=><button key={key} className={'nav-btn '+(area===key?'active':'')} aria-current={area===key?'page':undefined} onClick={()=>go(key)}>{label}</button>)}</nav>
+ return <div className={'content today-mode sb-area area-'+area} style={{'--area':AREA_COLORS[area]||'transparent'}}><div className="form-hdr"><h2>Your bake overview</h2><p>See what is needed, then record what you actually made.</p></div><nav className="nav" aria-label="Shop Book areas">{AREAS.map(([key,label])=><button key={key} className={'nav-btn '+(area===key?'active':'')} aria-current={area===key?'page':undefined} onClick={()=>go(key)}>{label}</button>)}</nav>
  {/* On a phone (under 700 px wide) the areas sit along the bottom; Kitchen and Projects are under More. */}
  {more&&<div className="phone-more" role="menu">{[['kitchen','Kitchen'],['projects','Projects']].map(([key,label])=><button key={key} role="menuitem" className={area===key?'on':''} onClick={()=>go(key)}>{label}</button>)}</div>}
  <nav className="phone-nav" aria-label="Shop Book areas on a phone">{[['today','Today'],['bake','Bake'],['orders','Orders'],['shops','Shops']].map(([key,label])=><button key={key} className={area===key?'on':''} aria-current={area===key?'page':undefined} onClick={()=>go(key)}>{label}</button>)}<button className={area==='kitchen'||area==='projects'||more?'on':''} aria-expanded={more} onClick={()=>setMore(v=>!v)}>More</button></nav>
@@ -2263,6 +2266,15 @@ button.t-row.t-tap:last-of-type{border-bottom:0}
 .pck-size{color:#6b6b64;font-size:14px}
 .pck-confirm{background:#fff;color:#262626;border-radius:10px;padding:10px 12px;margin:10px 0}
 .pck-confirm .sec-btn{color:#4a4a44;border-color:#d9d6cc}
+/* Dec 31: section colors. Every card gets a raised edge on its left in its area's color (set in AREA_COLORS). */
+.sb-area .t-card,.sb-area .panel,.sb-area .plan-card,.sb-area .receipt,.sb-area .size-pick,.sb-area .pc-line,.sb-area .sh-card{box-shadow:-5px 3px 0 0 var(--area)}
+.sb-area .sh-card.sh-on{box-shadow:inset 3px 0 0 #e8be35,-5px 3px 0 0 var(--area)}
+.sb-area .pj-card{box-shadow:-5px 3px 0 0 var(--area),0 3px 10px rgba(0,0,0,0.12)}
+.sb-area .area-switch .pl-seg button.on{position:relative}
+.sb-area .area-switch .pl-seg button.on::after{content:"";position:absolute;left:14px;right:14px;bottom:-8px;height:3px;border-radius:2px;background:var(--area)}
+.sb-area .area-switch{margin-bottom:16px}
+.sb-area .pj-switch .area-switch{margin:0}
+.sb-area .pj-switch{padding-bottom:10px}
 `;
 
 function Panel({title,dot,children}){
