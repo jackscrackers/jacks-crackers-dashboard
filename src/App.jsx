@@ -1597,7 +1597,8 @@ const PJ_TAB_KEY='jc-projects-tab-v1';
 // Change a color here only. These are for knowing where you are, never for warnings (red and orange stay for problems).
 // Kept soft and dusty on purpose (Kevin, Dec 31: bright warm tones read as warnings).
 // Round 3 (Kevin, Dec 31): still soft, but six clearly different hues so each area is easy to tell apart.
-const AREA_COLORS={today:'#c9c4b8',bake:'#dca794',orders:'#9dbfe3',shops:'#b7aee0',kitchen:'#e2c98a',projects:'#d9a3c6'};
+// Round 4: Today moved to sea glass so it stands apart from Shops; all six one step stronger, still soft.
+const AREA_COLORS={today:'#86cfc9',bake:'#d99a86',orders:'#8bb4e6',shops:'#a99ee6',kitchen:'#e5c67a',projects:'#d892c0'};
 function Dashboard({workspace,onKitchen,onHelper}){
  const [projTab,setProjTabState]=useState(()=>{try{const t=localStorage.getItem(PJ_TAB_KEY);return t==='dev'||t==='ideas'?t:'projects';}catch(e){return 'projects';}}),[orderOpen,setOrderOpen]=useState(0);
  const setProjTab=t=>{setProjTabState(t);try{localStorage.setItem(PJ_TAB_KEY,t);}catch(e){}};
