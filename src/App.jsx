@@ -542,7 +542,7 @@ function PckPick({flavors,on,draft,last,onGo,onThrowAway}){
   {draft&&<div className="pck-confirm"><p>You have a count in progress from {when(draft.startedAt)}. Your numbers so far are kept when you change flavors.</p><div className="pck-bar"><button className="sec-btn" onClick={()=>{onThrowAway();setSel(new Set());}}>Start over</button></div></div>}
   <p className="pc-tip">Which flavors are you counting? Only the ones you pick are checked against SOS.</p>
   {last&&<p className="pck-saved">Last count: {when(last.at)}{last.changed?', adjustment '+last.adjustmentNumber:', nothing needed changing'}</p>}
-  <div className="pck-bar"><button className="sec-btn" onClick={()=>setSel(new Set(on))}>All flavors that are on</button><button className="sec-btn" onClick={()=>setSel(new Set())}>Clear</button></div>
+  <div className="pck-bar"><button className="sec-btn" onClick={()=>setSel(new Set(on))}>All</button><button className="sec-btn" onClick={()=>setSel(new Set())}>Clear</button></div>
   <div className="pck-pick">{flavors.filter(f=>on.includes(f.flavor)||sel.has(f.flavor)).map(chip)}</div>
   {off.length>0&&<button type="button" className="t-link" onClick={()=>setShowOff(v=>!v)}>{showOff?'Hide turned-off flavors':'Show turned-off flavors ('+off.length+')'}</button>}
   {showOff&&<div className="pck-pick">{off.filter(f=>!sel.has(f.flavor)).map(chip)}</div>}
